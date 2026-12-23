@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import { createWorkspace, hasTestDatabase, outcomes, prisma, type Workspace } from './helpers';
 import { AgreementsService } from '../../src/modules/commercial-governance/agreements/agreements.service';
 import { CommercialRulesService } from '../../src/modules/commercial-governance/commercial-rules/commercial-rules.service';
@@ -70,20 +70,21 @@ describe.skipIf(!hasTestDatabase)('Agreements and commercial rules against Postg
   });
 
   it('never revives an agreement terminated while a version is being approved', async () => {
-    for (let round = 0; round < 5; round++) {
-      const agreement = await agreementInReview();
-      const version = await draft(agreement.id);
-      const terminate = agreements.update(
-        ws.tenantId,
-        agreement.id,
-        { version: agreement.version, status: 'TERMINATED' },
-        ws.manager.id,
-      );
-      const { fulfilled } = outcomes(
-        await Promise.allSettled([approve(agreement.id, version.id), terminate]),
-      );
-      expect(fulfilled).toBe(1);
-    }
+    const agreement = await agreementInReview();
+    const version = await draft(agreement.id);
+    let approval: Promise<unknown> | undefined;
+    // Holding the row makes the order certain: the approval reads IN_REVIEW,
+    // waits to write, and wakes up to a terminated agreement.
+    await prisma.$transaction(async (tx) => {
+      await tx.agreement.update({
+        where: { id: agreement.id },
+        data: { status: 'TERMINATED', version: { increment: 1 } },
+      });
+      approval = approve(agreement.id, version.id).catch((error: unknown) => error);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await approval).toBeInstanceOf(ConflictException);
+    expect((await agreements.get(ws.tenantId, agreement.id)).status).toBe('TERMINATED');
   });
 
   it('bumps the agreement version on approval so stale pages conflict', async () => {
@@ -177,5 +178,32 @@ describe.skipIf(!hasTestDatabase)('Agreements and commercial rules against Postg
     await expect(
       rules.testVersion(ws.tenantId, rule.id, version.id, { cases }, ws.reviewer.id),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
+  });
+
+  it('never stores test results on a version that changed or was approved meanwhile', async () => {
+    const cases = [{ input: { amount: 2000 }, expectedResult: true }];
+    const changes = [
+      { approvalStatus: 'APPROVED' as const, version: { increment: 1 } },
+      {
+        definition: { ...definition, combinator: 'OR' },
+        version: { increment: 1 },
+      },
+    ];
+    for (const data of changes) {
+      const { rule, version } = await ruleVersion();
+      let test: Promise<unknown> | undefined;
+      await prisma.$transaction(async (tx) => {
+        await tx.commercialRuleVersion.update({ where: { id: version.id }, data });
+        test = rules
+          .testVersion(ws.tenantId, rule.id, version.id, { cases }, ws.owner.id)
+          .catch((error: unknown) => error);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      expect(await test).toBeInstanceOf(ConflictException);
+      const after = await prisma.commercialRuleVersion.findUniqueOrThrow({
+        where: { id: version.id },
+      });
+      expect(after.testResults).toBeNull();
+    }
   });
 });

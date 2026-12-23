@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
-import { prisma, type User } from '@revn/db';
+import { prisma, type Prisma, type User } from '@revn/db';
 import { UsersService } from '../users/users.service';
 import { MailerService } from '../mail/mailer.service';
 import { generateOpaqueToken, hashToken } from '../../../common/opaque-token';
@@ -22,6 +22,15 @@ import type { JwtPayload } from './jwt-payload.type';
 export interface IssuedTokens {
   accessToken: string;
   refreshToken: string;
+}
+
+/**
+ * Refresh, sign-out and password reset take turns per user. Without it, a
+ * refresh that commits while a reset is revoking sessions adds one the reset
+ * never sees, and a stolen session outlives the new password.
+ */
+async function lockSessions(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "users" WHERE "id" = ${userId} FOR UPDATE`;
 }
 
 @Injectable()
@@ -72,71 +81,74 @@ export class AuthService {
 
   /**
    * Rotates the refresh token — the presented one is revoked whether or not
-   * the rotation succeeds. Exactly one caller can rotate a given token.
+   * the rotation succeeds.
    *
    * Tabs share one cookie, so several can present the same token in the same
-   * instant. The ones that lose the race get their own token as long as the
-   * winner's is still live: see `wasJustRotated`.
+   * instant. The first rotates it. The others get a sibling of the token it
+   * became, as long as that one is still live and only for a few seconds.
+   *
+   * A rotation stamps every token it issues with a `createdAt` equal to the
+   * old token's `revokedAt`. That pair is the only link between generations:
+   * sign-out follows it to end the whole session, not one tab's copy.
    */
   async refresh(rawRefreshToken: string): Promise<{ user: User; tokens: IssuedTokens }> {
     const tokenHash = hashToken(rawRefreshToken);
-    const stored = await prisma.refreshToken.findUnique({ where: { tokenHash } });
+    const presented = await prisma.refreshToken.findUnique({ where: { tokenHash } });
 
-    const invalidSession = () => new UnauthorizedException('Session expired or invalid.');
+    const session = presented
+      ? await prisma.$transaction(async (tx) => {
+          await lockSessions(tx, presented.userId);
+          const token = await tx.refreshToken.findUnique({ where: { id: presented.id } });
+          const user = await tx.user.findUnique({ where: { id: presented.userId } });
+          if (!token || !user || token.expiresAt < new Date()) return null;
 
-    if (!stored || stored.expiresAt < new Date()) {
-      throw invalidSession();
+          let issuedAt = token.revokedAt;
+          if (issuedAt) {
+            const elapsed = Date.now() - issuedAt.getTime();
+            if (elapsed > REFRESH_ROTATION_GRACE_SECONDS * 1000) return null;
+            const successor = await tx.refreshToken.findFirst({
+              where: { userId: user.id, createdAt: issuedAt, revokedAt: null },
+              select: { id: true },
+            });
+            if (!successor) return null;
+          } else {
+            issuedAt = new Date();
+            await tx.refreshToken.updateMany({
+              where: { userId: user.id, createdAt: token.createdAt, revokedAt: null },
+              data: { revokedAt: issuedAt },
+            });
+          }
+          if (user.status !== 'ACTIVE') return null;
+
+          const { tokens, record } = await this.buildTokens(user, issuedAt);
+          await tx.refreshToken.create({ data: record });
+          return { user, tokens };
+        })
+      : null;
+
+    if (!session) {
+      throw new UnauthorizedException('Session expired or invalid.');
     }
-
-    const user = await this.usersService.findById(stored.userId);
-    const rotatedAt = new Date();
-    const isActive = user?.status === 'ACTIVE';
-    const successor = isActive ? await this.buildTokens(user, rotatedAt) : null;
-
-    // The revocation and the successor land together, so a simultaneous
-    // caller that finds the token revoked can already see what replaced it.
-    const rotated = await prisma.$transaction(async (tx) => {
-      const { count } = await tx.refreshToken.updateMany({
-        where: { id: stored.id, revokedAt: null },
-        data: { revokedAt: rotatedAt },
-      });
-      if (count === 1 && successor) {
-        await tx.refreshToken.create({ data: successor.record });
-      }
-      return count === 1;
-    });
-    if (!user || !successor) throw invalidSession();
-    if (rotated) return { user, tokens: successor.tokens };
-
-    if (!(await this.wasJustRotated(stored.id))) throw invalidSession();
-    return { user, tokens: await this.issueTokens(user) };
-  }
-
-  /**
-   * True when this token was rotated (not signed out, not revoked by a
-   * password reset) within the last few seconds and the session it became is
-   * still live. A rotation stamps the successor's `createdAt` with the old
-   * token's `revokedAt`, which is what links the two.
-   */
-  private async wasJustRotated(tokenId: string): Promise<boolean> {
-    const token = await prisma.refreshToken.findUnique({ where: { id: tokenId } });
-    if (!token?.revokedAt) return false;
-    if (Date.now() - token.revokedAt.getTime() > REFRESH_ROTATION_GRACE_SECONDS * 1000) {
-      return false;
-    }
-    const successor = await prisma.refreshToken.findFirst({
-      where: { userId: token.userId, createdAt: token.revokedAt, revokedAt: null },
-      select: { id: true },
-    });
-    return successor !== null;
+    return session;
   }
 
   async signOut(rawRefreshToken: string | undefined): Promise<void> {
     if (!rawRefreshToken) return;
     const tokenHash = hashToken(rawRefreshToken);
-    await prisma.refreshToken.updateMany({
-      where: { tokenHash, revokedAt: null },
-      data: { revokedAt: new Date() },
+    const presented = await prisma.refreshToken.findUnique({ where: { tokenHash } });
+    if (!presented) return;
+
+    await prisma.$transaction(async (tx) => {
+      await lockSessions(tx, presented.userId);
+      const token = await tx.refreshToken.findUnique({ where: { id: presented.id } });
+      if (!token) return;
+      // The token's own generation, and the next one if another tab has just
+      // renewed it: revoking a single row would leave their copies alive.
+      const generations = [token.createdAt, ...(token.revokedAt ? [token.revokedAt] : [])];
+      await tx.refreshToken.updateMany({
+        where: { userId: token.userId, createdAt: { in: generations }, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
     });
   }
 
@@ -168,6 +180,7 @@ export class AuthService {
     const passwordHash = await argon2.hash(newPassword);
 
     await prisma.$transaction(async (tx) => {
+      await lockSessions(tx, stored.userId);
       const { count } = await tx.passwordResetToken.updateMany({
         where: { id: stored.id, usedAt: null },
         data: { usedAt: new Date() },

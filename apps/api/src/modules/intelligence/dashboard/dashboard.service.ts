@@ -26,12 +26,21 @@ const DUE_SOON_WINDOW_DAYS = 7;
  * midnight UTC. Work due today is not overdue until that day has ended there.
  */
 export function startOfToday(now: Date, timezone: string): Date {
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
+  const dayIn = (timeZone: string) =>
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  let today: string;
+  try {
+    today = dayIn(timezone);
+  } catch {
+    // A zone saved before the settings endpoint checked it. The dashboard is
+    // the home page, so an unreadable setting must not take it down.
+    today = dayIn('UTC');
+  }
   return new Date(`${today}T00:00:00.000Z`);
 }
 

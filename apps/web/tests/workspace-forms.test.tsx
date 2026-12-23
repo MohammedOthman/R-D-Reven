@@ -6,6 +6,7 @@ import { ToastProvider } from '@revn/ui';
 import messages from '../messages/en.json';
 import { PartnershipsContent } from '@/app/[locale]/(app)/partnerships/PartnershipsContent';
 import { AuditContent } from '@/app/[locale]/(app)/audit/AuditContent';
+import { WorkspaceErrorScreen } from '@/src/components/WorkspaceErrorScreen';
 import { LocaleSwitcherLink } from '@/src/components/LocaleSwitcherLink';
 import type { Partner } from '@/src/lib/partners/types';
 import type { AuditEvent } from '@/src/lib/audit/types';
@@ -14,6 +15,7 @@ const updatePartner = vi.fn();
 const updatePartnership = vi.fn();
 const createPartnership = vi.fn();
 const listAuditEvents = vi.fn();
+const routerRefresh = vi.fn();
 let query = '';
 
 vi.mock('@/src/lib/partners/client', () => ({
@@ -34,7 +36,11 @@ vi.mock('@/src/i18n/navigation', () => ({
     <a href={href}>{children}</a>
   ),
   usePathname: () => '/reset-password',
-  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({
+    refresh: (...args: unknown[]) => routerRefresh(...args),
+    push: vi.fn(),
+    replace: vi.fn(),
+  }),
 }));
 
 const show = (ui: ReactNode) =>
@@ -174,5 +180,15 @@ describe('LocaleSwitcherLink', () => {
     query = 'token=abc123';
     show(<LocaleSwitcherLink />);
     expect(screen.getByRole('link')).toHaveAttribute('href', '/reset-password?token=abc123');
+  });
+});
+
+describe('error screen', () => {
+  it('asks the server again, not just the browser', () => {
+    const reset = vi.fn();
+    show(<WorkspaceErrorScreen reset={reset} />);
+    fireEvent.click(screen.getByRole('button'));
+    expect(routerRefresh).toHaveBeenCalledOnce();
+    expect(reset).toHaveBeenCalledOnce();
   });
 });

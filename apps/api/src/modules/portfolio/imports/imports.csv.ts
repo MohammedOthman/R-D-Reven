@@ -11,12 +11,11 @@ export interface ParsedCsv {
  * Windows-1256. Decoded as UTF-8 every Arabic letter becomes the same
  * replacement character, which would be saved as the partner's name. The
  * encoding can't be told apart from other single-byte ones, so ask for UTF-8
- * instead of guessing. UTF-16 announces itself and csv-parse handles it.
+ * instead of guessing. csv-parse reads UTF-16 when it is little-endian and
+ * marked, which is the only kind Excel writes.
  */
 function assertReadableEncoding(buffer: Buffer): void {
-  const isUtf16 =
-    (buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff);
-  if (isUtf16) return;
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) return;
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(buffer);
   } catch {

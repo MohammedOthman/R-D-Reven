@@ -117,8 +117,9 @@ one.
   `packages/db/prisma/schema.prisma`), **rotated on every use** (the presented
   refresh token is revoked whether or not rotation succeeds). Tabs share one
   cookie and can present the same token at once, so for 10 seconds after a
-  rotation the old token still yields a session, provided its successor has
-  not been signed out or revoked. Both live in
+  rotation the old token still yields a session, provided its successor is
+  still live. Refresh, sign-out and password reset lock the user row, and
+  sign-out ends every token of the same generation, not one tab's copy. Both live in
   `httpOnly`, `SameSite=Lax` cookies (`auth.cookies.ts`) — never in
   `localStorage`, never returned in a JSON body.
 - **`JwtAuthGuard` is registered as `APP_GUARD`** in `identity-tenant.module.ts`

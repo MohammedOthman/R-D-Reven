@@ -142,17 +142,41 @@ function evaluateRows(
   return { evaluated, counts };
 }
 
+// One small write per row, up to MAX_IMPORT_ROWS. Prisma's default of 5 s is
+// meant for short transactions and could cut a full-size file off.
+const MAPPING_TRANSACTION = { timeout: 30_000 };
+
 /**
  * Marks a staged row as applied. The conditional write locks the row, so a
  * second commit waits here, then finds it taken and leaves it alone.
+ *
+ * Sharing a lock on the batch first keeps its mapping still while the row is
+ * written: a mapping change either finished before this and is refused here,
+ * or waits and is refused there because a row has landed.
  */
-async function claimRow(tx: Prisma.TransactionClient, rowId: string): Promise<boolean> {
+async function claimRow(
+  tx: Prisma.TransactionClient,
+  rowId: string,
+  batch: ImportBatch,
+): Promise<boolean> {
+  await assertBatchUnchanged(tx, batch);
   const { count } = await tx.importRow.updateMany({
     where: { id: rowId, committedAt: null },
     data: { committedAt: new Date() },
   });
   return count === 1;
 }
+
+async function assertBatchUnchanged(tx: Prisma.TransactionClient, batch: ImportBatch) {
+  const current = await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM "import_batches" WHERE "id" = ${batch.id} AND "version" = ${batch.version} FOR SHARE`;
+  if (current.length === 0) throw mappingChanged();
+}
+
+const mappingChanged = () =>
+  new ConflictException(
+    'The mapping changed while this import was starting. Review the preview and commit again.',
+  );
 
 @Injectable()
 export class ImportsService {
@@ -248,10 +272,20 @@ export class ImportsService {
     const { evaluated, counts } = evaluateRows(rows, mapping, existingPartners);
 
     try {
-      await prisma.$transaction([
-        // First, so a stale version rolls back before any staged row changes.
-        prisma.importBatch.update({
-          where: { id: batchId, tenantId, version, rows: { none: { committedAt: { not: null } } } },
+      await prisma.$transaction(async (tx) => {
+        // Waits out any row a commit is writing right now. The check for
+        // landed rows has to be its own statement after the lock: inside this
+        // one it would still see the table as it was before the wait.
+        await tx.$queryRaw`SELECT 1 FROM "import_batches" WHERE "id" = ${batchId} FOR UPDATE`;
+        const landed = await tx.importRow.count({
+          where: { batchId, tenantId, committedAt: { not: null } },
+        });
+        if (landed > 0) {
+          throw new ConflictException('This import is already being committed.');
+        }
+        // Before the rows, so a stale version changes nothing.
+        await tx.importBatch.update({
+          where: { id: batchId, tenantId, version, status: { not: 'COMMITTED' } },
           data: {
             fieldMapping: mapping as Prisma.InputJsonValue,
             status: 'MAPPED',
@@ -262,9 +296,9 @@ export class ImportsService {
             rejectedCount: counts.REJECT,
             version: { increment: 1 },
           },
-        }),
-        ...evaluated.map((r) =>
-          prisma.importRow.update({
+        });
+        for (const r of evaluated) {
+          await tx.importRow.update({
             where: { id: r.id },
             data: {
               disposition: r.disposition,
@@ -273,9 +307,9 @@ export class ImportsService {
               rejectReason: r.rejectReason ?? null,
               matchedPartnerId: r.matchedPartnerId ?? null,
             },
-          }),
-        ),
-      ]);
+          });
+        }
+      }, MAPPING_TRANSACTION);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
@@ -344,21 +378,25 @@ export class ImportsService {
       const get = fieldGetter(row.rawData, mapping);
       try {
         if (row.disposition === 'UPDATE' && row.matchedPartnerId) {
-          await this.commitUpdate(tenantId, row.id, row.matchedPartnerId, get, actingUserId);
+          await this.commitUpdate(batch, row.id, row.matchedPartnerId, get, actingUserId);
         } else {
-          await this.commitCreate(tenantId, row.id, get, memberIdByEmail, actingUserId);
+          await this.commitCreate(batch, row.id, get, memberIdByEmail, actingUserId);
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof ConflictException) throw error;
         // FLOW-A explicitly allows partial commit — a row that validated
         // cleanly at preview time but fails here (e.g. another row in the
         // same batch just took the same legal name) doesn't fail the whole
         // batch; it's recorded as rejected instead.
-        await prisma.importRow.updateMany({
-          where: { id: row.id, committedAt: null },
-          data: {
-            disposition: 'REJECT',
-            rejectReason: 'Failed during commit — likely a duplicate created since preview.',
-          },
+        await prisma.$transaction(async (tx) => {
+          await assertBatchUnchanged(tx, batch);
+          await tx.importRow.updateMany({
+            where: { id: row.id, committedAt: null },
+            data: {
+              disposition: 'REJECT',
+              rejectReason: 'Failed during commit — likely a duplicate created since preview.',
+            },
+          });
         });
       }
     }
@@ -374,7 +412,7 @@ export class ImportsService {
     const skipped = settled.length - committed.length - rejected;
 
     const { count: finalized } = await prisma.importBatch.updateMany({
-      where: { id: batchId, tenantId, status: 'MAPPED' },
+      where: { id: batchId, tenantId, status: 'MAPPED', version: batch.version },
       data: {
         status: 'COMMITTED',
         committedAt: new Date(),
@@ -385,7 +423,8 @@ export class ImportsService {
         rejectedCount: rejected,
       },
     });
-    // Zero means a simultaneous commit finished first and already reported.
+    // Zero means a simultaneous commit finished first and already reported,
+    // or, when no row needed writing, that the mapping changed underneath.
     if (finalized === 1) {
       this.logger.log(
         `portfolio_import_completed batch_id=${batchId} created=${created} updated=${updated} skipped=${skipped} rejected=${rejected}`,
@@ -399,20 +438,23 @@ export class ImportsService {
       });
     }
 
-    return this.get(tenantId, batchId);
+    const result = await this.get(tenantId, batchId);
+    if (result.status !== 'COMMITTED') throw mappingChanged();
+    return result;
   }
 
   /** Writes only what the file supplied: an unmapped column or an empty cell leaves the partner's own value alone. */
   private async commitUpdate(
-    tenantId: string,
+    batch: ImportBatch,
     rowId: string,
     partnerId: string,
     get: (field: ImportTargetField) => string | undefined,
     actingUserId: string,
   ): Promise<void> {
+    const { tenantId } = batch;
     const domains = extractDomains(get('domains'));
     const change = await prisma.$transaction(async (tx) => {
-      if (!(await claimRow(tx, rowId))) return null;
+      if (!(await claimRow(tx, rowId, batch))) return null;
       const before = await tx.partner.findFirstOrThrow({ where: { id: partnerId, tenantId } });
       const after = await tx.partner.update({
         where: { id: partnerId, tenantId },
@@ -438,19 +480,20 @@ export class ImportsService {
   }
 
   private async commitCreate(
-    tenantId: string,
+    batch: ImportBatch,
     rowId: string,
     get: (field: ImportTargetField) => string | undefined,
     memberIdByEmail: Map<string, string>,
     actingUserId: string,
   ): Promise<void> {
+    const { tenantId } = batch;
     const legalName = get('legalName')!;
     const motion = get('motion');
     const ownerId = memberIdByEmail.get(get('ownerEmail')?.toLowerCase() ?? '');
     const sponsorId = memberIdByEmail.get(get('sponsorEmail')?.toLowerCase() ?? '');
 
     const partnership = await prisma.$transaction(async (tx) => {
-      if (!(await claimRow(tx, rowId))) return null;
+      if (!(await claimRow(tx, rowId, batch))) return null;
       const partner = await tx.partner.create({
         data: {
           tenantId,

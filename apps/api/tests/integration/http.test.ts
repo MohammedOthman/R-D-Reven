@@ -168,6 +168,49 @@ describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
       expect((await replay.send('POST', '/auth/refresh')).statusCode).toBe(401);
     });
 
+    it('ends a session that keeps refreshing while the password is being reset', async () => {
+      for (let round = 0; round < 8; round++) {
+        const { browser: thief, email } = await signUp();
+        const owner = new Browser(app);
+        await owner.send('POST', '/auth/request-password-reset', { email });
+        const { token } = links.findLast((l) => l.email === email)!;
+        let resetDone = false;
+        const looping = (async () => {
+          while (!resetDone) await thief.send('POST', '/auth/refresh');
+        })();
+        const reset = await owner.send('POST', '/auth/reset-password', {
+          token,
+          newPassword: 'Chosen-by-the-owner-1',
+        });
+        resetDone = true;
+        await looping;
+        expect(reset.statusCode).toBe(204);
+        expect((await thief.send('POST', '/auth/refresh')).statusCode).toBe(401);
+      }
+    });
+
+    it('signs out every tab that renewed together, whichever token is presented', async () => {
+      for (const presented of ['original', 'renewed'] as const) {
+        const { browser } = await signUp();
+        const original = browser.cookies.refresh_token!;
+        const tabs = await Promise.all(
+          Array.from({ length: 3 }, async () => {
+            const tab = new Browser(app);
+            tab.cookies.refresh_token = original;
+            await tab.send('POST', '/auth/refresh');
+            return tab;
+          }),
+        );
+        const signingOut = new Browser(app);
+        signingOut.cookies.refresh_token =
+          presented === 'original' ? original : tabs[1]!.cookies.refresh_token!;
+        expect((await signingOut.send('POST', '/auth/sign-out')).statusCode).toBe(204);
+        for (const tab of tabs) {
+          expect((await tab.send('POST', '/auth/refresh')).statusCode, presented).toBe(401);
+        }
+      }
+    });
+
     it('refuses a just-rotated token once the session it became has signed out', async () => {
       const { browser } = await signUp();
       const old = browser.cookies.refresh_token!;
@@ -216,6 +259,15 @@ describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
         ).statusCode,
       ).toBe(200);
       expect((await refresh({})).statusCode).toBe(200);
+      // A proxy that hides the public host: the browser still says who is asking.
+      expect(
+        (await refresh({ origin: 'https://pilot.example.net', 'sec-fetch-site': 'same-origin' }))
+          .statusCode,
+      ).toBe(200);
+      expect(
+        (await refresh({ origin: 'https://evil.example.net', 'sec-fetch-site': 'same-site' }))
+          .statusCode,
+      ).toBe(403);
     });
   });
 
@@ -314,6 +366,16 @@ describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
     expect(rejected.headers['content-disposition']).toContain(
       encodeURIComponent('شركاء-rejected.csv'),
     );
+  });
+
+  it('accepts only real time zones, and survives a bad one already stored', async () => {
+    const { browser, tenantId } = await signUpWithOrg();
+    const set = (timezone: string) =>
+      browser.send('PATCH', `/tenants/${tenantId}`, { timezone }).then((r) => r.statusCode);
+    expect(await set('Riyadh')).toBe(400);
+    expect(await set('Africa/Cairo')).toBe(200);
+    await prisma.tenant.update({ where: { id: tenantId }, data: { timezone: 'Riyadh' } });
+    expect((await browser.send('GET', `/tenants/${tenantId}/dashboard`)).statusCode).toBe(200);
   });
 
   it('reports ready only when the schema is up to date', async () => {

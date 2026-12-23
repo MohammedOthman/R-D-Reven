@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsTimeZone, MaxLength, MinLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateTenantDto {
@@ -11,7 +11,7 @@ export class UpdateTenantDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsString()
+  @IsTimeZone()
   @MaxLength(100)
   timezone?: string;
 

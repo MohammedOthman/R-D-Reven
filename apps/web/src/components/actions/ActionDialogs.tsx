@@ -239,7 +239,7 @@ export function UpdateActionDialog({
         version: action.version,
         status,
         blockerReason: status === 'BLOCKED' ? blockerReason : undefined,
-        completionNote: status === 'DONE' ? completionNote || undefined : undefined,
+        completionNote: status === 'DONE' ? completionNote || null : undefined,
       });
       setPendingStatus(null);
       onOpenChange(false);

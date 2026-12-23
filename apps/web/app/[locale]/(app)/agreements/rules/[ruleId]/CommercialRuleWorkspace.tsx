@@ -240,7 +240,7 @@ export function CommercialRuleWorkspace({
           initialEffectiveTo=""
           initialDefinition={{
             combinator: 'AND',
-            conditions: [{ field: '', operator: 'eq', value: '' }],
+            conditions: [{ field: '', operator: 'eq', value: undefined }],
           }}
           onSubmit={(values) =>
             createCommercialRuleVersion(tenantId, rule.id, {

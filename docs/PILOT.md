@@ -46,6 +46,10 @@ It has a separate PostgreSQL database. Set `PILOT_AUTO_LOGIN=true` in that
 app's environment, for both Next.js and the API. No new migration or secret
 is needed for the pilot experience.
 
+Set `WEB_ORIGIN` to the app's public URL on every deployment. The API refuses
+state-changing requests from other sites, and password-reset and invitation
+links are built from it.
+
 Keep `PILOT_AUTO_LOGIN` false or unset on the authenticated `reven-ry` app.
 Its `/auth/pilot-session` endpoint must return 404. Normal accounts and role
 checks continue to apply there. Enabling pilot mode deliberately makes its

@@ -350,13 +350,23 @@ export class CommercialRulesService {
     });
     const testResults = { ranAt: new Date().toISOString(), cases: results };
 
-    const updated = await prisma.commercialRuleVersion.update({
-      where: { id: versionId, tenantId },
-      data: {
-        testResults: testResults as unknown as Prisma.InputJsonValue,
-        updatedById: actingUserId,
-      },
-    });
+    const updated = await prisma.commercialRuleVersion
+      .update({
+        // Only onto the draft these cases were evaluated against.
+        where: { id: versionId, tenantId, version: current.version, approvalStatus: 'DRAFT' },
+        data: {
+          testResults: testResults as unknown as Prisma.InputJsonValue,
+          updatedById: actingUserId,
+        },
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+          throw new ConflictException(
+            'This version was changed or approved while the test ran. Refresh and try again.',
+          );
+        }
+        throw error;
+      });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
       action: 'commercial_rule_version_tested',

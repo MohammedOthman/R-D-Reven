@@ -42,7 +42,10 @@ class FakePrismaClientKnownRequestError extends Error {
 }
 
 const txClient = {
+  $queryRaw: async () => [{}],
+  importBatch: { update: (...args: unknown[]) => importBatchUpdate(...args) },
   importRow: {
+    count: async () => 0,
     update: (...args: unknown[]) => importRowUpdate(...args),
     updateMany: (args: { where: { id: string } }) => importRowUpdateMany(args),
   },
@@ -229,9 +232,7 @@ describe('ImportsService.setMapping', () => {
     });
 
     expect(transactionMock).toHaveBeenCalledTimes(1);
-    const updateCalls = transactionMock.mock.calls[0]![0] as unknown[];
-    // The versioned batch update, then one per row.
-    expect(updateCalls).toHaveLength(6);
+    expect(importRowUpdate).toHaveBeenCalledTimes(5);
 
     expect(importBatchUpdate).toHaveBeenCalledWith(
       expect.objectContaining({

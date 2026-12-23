@@ -45,6 +45,10 @@ describe('rule condition values', () => {
     ['in', ['a', '5', 5, false]],
     ['contains', '100'],
     ['lt', 12.5],
+    ['eq', ''],
+    ['in', ['1,200', 'Riyadh, SA', 'KSA', 'say "hi"']],
+    ['contains', ' LLC'],
+    ['contains', '"x"'],
   ] as const)('keeps the type of an untouched %s %j', (operator, value) => {
     expect(parseConditionValue(operator, conditionValueToInput(operator, value))).toEqual(value);
   });
@@ -64,6 +68,18 @@ describe('dayRange', () => {
       from: '2026-03-08T05:00:00.000Z',
       to: '2026-03-09T03:59:59.999Z',
     });
+  });
+
+  it('handles clocks that change at midnight itself', () => {
+    // Santiago went from 23:59 straight to 01:00: the day starts at 01:00 (UTC-3).
+    expect(dayRange({ from: '2026-09-06' }, 'America/Santiago').from).toBe(
+      '2026-09-06T04:00:00.000Z',
+    );
+    expect(dayRange({ from: '2026-04-24' }, 'Africa/Cairo').from).toBe('2026-04-23T22:00:00.000Z');
+  });
+
+  it('reads an unusable time zone as UTC', () => {
+    expect(dayRange({ from: '2026-12-23' }, 'Riyadh').from).toBe('2026-12-23T00:00:00.000Z');
   });
 
   it('leaves an open end open', () => {

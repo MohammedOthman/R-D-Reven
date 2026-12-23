@@ -89,6 +89,37 @@ describe.skipIf(!hasTestDatabase)('CSV import against Postgres', () => {
     });
   });
 
+  it('never applies one mapping while recording another', async () => {
+    for (let round = 0; round < 10; round++) {
+      const ws2 = await createWorkspace();
+      const rows = Array.from({ length: 10 }, (_, i) => `A${i},${i % 2 ? `B${i}` : ''}`);
+      const upload = await service.upload(
+        ws2.tenantId,
+        csv(`A,B\n${rows.join('\n')}\n`),
+        ws2.owner.id,
+      );
+      const batch = await service.setMapping(ws2.tenantId, upload.id, {
+        version: upload.version,
+        mapping: { legalName: 'A' },
+      });
+      await Promise.allSettled([
+        service.commit(ws2.tenantId, batch.id, ws2.owner.id),
+        service.setMapping(ws2.tenantId, batch.id, {
+          version: batch.version,
+          mapping: { legalName: 'B' },
+        }),
+      ]);
+      const after = await service.get(ws2.tenantId, batch.id);
+      const column = (after.fieldMapping as { legalName: string }).legalName;
+      const imported = await prisma.partner.findMany({
+        where: { tenantId: ws2.tenantId, id: { not: ws2.partner.id } },
+      });
+      expect(imported.every((p) => p.legalName.startsWith(column))).toBe(true);
+      if (after.status === 'COMMITTED') expect(after.createdCount).toBe(imported.length);
+      expect(after.skippedCount).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   it('clears an old reject reason when a new mapping makes the row valid', async () => {
     const first = await staged('A,B\n,Fresh\n', { legalName: 'A' });
     expect(first.rows[0]?.rejectReason).toBeTruthy();
