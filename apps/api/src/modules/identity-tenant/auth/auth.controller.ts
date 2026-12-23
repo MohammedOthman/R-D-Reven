@@ -115,6 +115,10 @@ export class AuthController {
     return { user: toPublicUser(user) };
   }
 
+  // Public because the access token expires after 15 minutes: an idle tab
+  // must still be able to end its 30-day session. The refresh cookie, not the
+  // access token, says which session that is.
+  @Public()
   @Post('sign-out')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'End the current session.' })

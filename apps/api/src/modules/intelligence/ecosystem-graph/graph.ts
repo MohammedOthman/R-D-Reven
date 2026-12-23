@@ -346,7 +346,7 @@ function groupLabels(
 export function buildGraph(
   accounts: readonly FeatureAccount[],
   edges: readonly SimilarityEdge[],
-  options: { now?: Date; source?: 'stored' | 'computed' } = {},
+  options: { refreshedAt?: Date; source?: 'stored' | 'computed' } = {},
 ): EcosystemGraph {
   const nodeIds = accounts.map((account) => account.id);
   const groups = communities(nodeIds, edges);
@@ -377,7 +377,7 @@ export function buildGraph(
     })),
     provenance: {
       calculationVersion: CALCULATION_VERSION,
-      refreshedAt: (options.now ?? new Date()).toISOString(),
+      refreshedAt: (options.refreshedAt ?? new Date()).toISOString(),
       weights: { ...SIMILARITY_WEIGHTS },
       source: options.source ?? 'computed',
     },

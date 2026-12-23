@@ -5,6 +5,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma, prisma, type Contribution } from '@revn/db';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 
 export interface CreateContributionInput {
@@ -103,6 +104,7 @@ export class ContributionsService {
       );
     }
     await this.assertLinksExist(tenantId, input);
+    await assertActiveMembers(tenantId, [input.actorId]);
 
     const contribution = await prisma.contribution.create({
       data: {

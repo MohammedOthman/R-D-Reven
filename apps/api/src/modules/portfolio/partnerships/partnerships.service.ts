@@ -13,6 +13,7 @@ import {
   type PartnershipHealth,
   type PartnershipStage,
 } from '@revn/db';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 import { toCsv } from '../../../common/csv';
 
@@ -22,19 +23,21 @@ export interface CreatePartnershipInput {
   motion?: string;
   objective?: string;
   cadence?: string;
+  nextReviewAt?: string;
 }
 
+/** On the clearable fields `null` removes the value and `undefined` leaves it alone. */
 export interface UpdatePartnershipInput {
   version: number;
   stage?: PartnershipStage;
   transitionReason?: string;
-  ownerId?: string;
-  sponsorId?: string;
-  motion?: string;
-  objective?: string;
-  cadence?: string;
-  health?: PartnershipHealth;
-  nextReviewAt?: string;
+  ownerId?: string | null;
+  sponsorId?: string | null;
+  motion?: string | null;
+  objective?: string | null;
+  cadence?: string | null;
+  health?: PartnershipHealth | null;
+  nextReviewAt?: string | null;
 }
 
 /**
@@ -81,6 +84,9 @@ type PartnershipRecord = Pick<
   Partnership,
   'ownerId' | 'motion' | 'objective' | 'cadence' | 'health' | 'nextReviewAt'
 >;
+
+/** `null` clears the date. `new Date(null)` would be 1970, which reads as a review 50 years overdue. */
+const toDateOrNull = (value: string | null) => (value ? new Date(value) : null);
 
 @Injectable()
 export class PartnershipsService {
@@ -179,6 +185,7 @@ export class PartnershipsService {
     if (!partner) {
       throw new NotFoundException('Partner not found.');
     }
+    await assertActiveMembers(tenantId, [input.ownerId, input.sponsorId]);
 
     try {
       const partnership = await prisma.partnership.create({
@@ -190,6 +197,7 @@ export class PartnershipsService {
           motion: input.motion,
           objective: input.objective,
           cadence: input.cadence,
+          nextReviewAt: input.nextReviewAt ? new Date(input.nextReviewAt) : undefined,
           createdById: actingUserId,
           updatedById: actingUserId,
         },
@@ -225,6 +233,12 @@ export class PartnershipsService {
     actingUserId: string,
   ): Promise<Partnership> {
     const current = await this.get(tenantId, partnerId);
+    // Only a new assignment is checked: someone who has since left stays on
+    // the record until replaced, and must not block unrelated edits.
+    await assertActiveMembers(tenantId, [
+      data.ownerId === current.ownerId ? undefined : data.ownerId,
+      data.sponsorId === current.sponsorId ? undefined : data.sponsorId,
+    ]);
 
     const targetStage = stage ?? current.stage;
     if (stage && stage !== current.stage) {
@@ -248,7 +262,7 @@ export class PartnershipsService {
       health: (data.health !== undefined ? data.health : current.health) as
         Partnership['health'] | null,
       nextReviewAt:
-        data.nextReviewAt !== undefined ? new Date(data.nextReviewAt) : current.nextReviewAt,
+        data.nextReviewAt !== undefined ? toDateOrNull(data.nextReviewAt) : current.nextReviewAt,
     };
 
     if (STAGES_REQUIRING_OWNER.includes(targetStage) && !effective.ownerId) {
@@ -273,7 +287,7 @@ export class PartnershipsService {
         where: { partnerId, tenantId, version },
         data: {
           ...data,
-          nextReviewAt: data.nextReviewAt !== undefined ? new Date(data.nextReviewAt) : undefined,
+          nextReviewAt: effective.nextReviewAt,
           stage: targetStage,
           lastTransitionReason:
             stage && stage !== current.stage ? transitionReason : current.lastTransitionReason,

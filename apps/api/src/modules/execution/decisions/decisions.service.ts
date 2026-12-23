@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma, prisma, type Decision, type MembershipRole } from '@revn/db';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 
 export interface CreateDecisionInput {
@@ -70,6 +71,16 @@ export class DecisionsService {
     if (!review) {
       throw new NotFoundException('Review not found.');
     }
+    if (input.initiativeId) {
+      const initiative = await prisma.initiative.findFirst({
+        where: { id: input.initiativeId, tenantId },
+        select: { id: true },
+      });
+      if (!initiative) {
+        throw new NotFoundException('Initiative not found.');
+      }
+    }
+    await assertActiveMembers(tenantId, [input.deciderId]);
 
     const decision = await prisma.decision.create({
       data: {
@@ -120,8 +131,21 @@ export class DecisionsService {
     // §2.3: Executive's own decisions capability is "Approve" only, not
     // "Yes" — the route itself accepts Executive (it must, to reach the
     // approval branch below), so plain field edits are blocked here instead.
-    if (membership?.role === 'EXECUTIVE' && Object.keys(data).length > 0) {
+    const editingContent = Object.values(data).some((value) => value !== undefined);
+    if (membership?.role === 'EXECUTIVE' && editingContent) {
       throw new ForbiddenException('Executives can approve or reject decisions, not edit them.');
+    }
+    // INV-004 is worth nothing if the text can change after, or in the same
+    // breath as, the approval that vouches for it.
+    if (editingContent && (current.status === 'APPROVED' || current.status === 'REJECTED')) {
+      throw new UnprocessableEntityException(
+        'This decision has already been approved or rejected. Record a new decision instead.',
+      );
+    }
+    if (editingContent && status) {
+      throw new UnprocessableEntityException(
+        'Approve or reject this decision as recorded, or edit it first — not both in one step.',
+      );
     }
 
     if (status) {
@@ -154,10 +178,15 @@ export class DecisionsService {
           version: { increment: 1 },
         },
       });
-      if (status) {
+      if (status || editingContent) {
         await recordAuditEvent(tenantId, {
           actorId: actingUserId,
-          action: status === 'APPROVED' ? 'decision_approved' : 'decision_rejected',
+          action:
+            status === 'APPROVED'
+              ? 'decision_approved'
+              : status === 'REJECTED'
+                ? 'decision_rejected'
+                : 'decision_updated',
           objectType: 'Decision',
           objectId: updated.id,
           before: current,

@@ -1,4 +1,13 @@
-import { Body, Controller, HttpCode, HttpStatus, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AgreementsService } from './agreements.service';
 import { CreateAgreementVersionDto } from './dto/create-agreement-version.dto';
@@ -12,6 +21,8 @@ import type { JwtPayload } from '../../identity-tenant/auth/jwt-payload.type';
 // (Owner/Admin/Reviewer) — AgreementsService itself enforces which of the
 // two a given request may actually do, the same union-then-narrow shape
 // DecisionsController uses for WRITE_OR_APPROVE_ROLES.
+// Drafting is a write: a reviewer approves versions but never authors one.
+const WRITE_ROLES = ['OWNER', 'ADMIN', 'MANAGER'] as const;
 const WRITE_OR_APPROVE_ROLES = ['OWNER', 'ADMIN', 'MANAGER', 'REVIEWER'] as const;
 
 @ApiTags('agreements')
@@ -21,7 +32,7 @@ export class AgreementVersionsController {
   constructor(private readonly agreementsService: AgreementsService) {}
 
   @Post()
-  @RequireRole(...WRITE_OR_APPROVE_ROLES)
+  @RequireRole(...WRITE_ROLES)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Draft a new agreement version (AGR-02).' })
   async create(

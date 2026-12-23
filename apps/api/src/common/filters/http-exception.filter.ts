@@ -32,6 +32,7 @@ const CODE_BY_STATUS: Partial<Record<number, string>> = {
   [HttpStatus.FORBIDDEN]: 'FORBIDDEN',
   [HttpStatus.NOT_FOUND]: 'NOT_FOUND',
   [HttpStatus.CONFLICT]: 'CONFLICT',
+  [HttpStatus.PAYLOAD_TOO_LARGE]: 'PAYLOAD_TOO_LARGE',
 };
 
 /**
@@ -51,8 +52,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const correlationId =
       readCorrelationId(request.headers[CORRELATION_ID_HEADER]) ?? crypto.randomUUID();
 
-    const status =
-      exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
+    const status = statusFor(exception);
 
     const body: ErrorResponseBody = {
       code: errorCodeFor(exception, status),
@@ -75,6 +75,20 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     response.status(status).send(body);
   }
+}
+
+/**
+ * Fastify and its plugins throw plain errors carrying a `statusCode` (an
+ * oversized upload is a 413, a non-multipart body a 406). Those are the
+ * caller's mistake, not ours, so a 4xx keeps its status.
+ */
+function statusFor(exception: unknown): number {
+  if (exception instanceof HttpException) return exception.getStatus();
+  if (exception instanceof Error && 'statusCode' in exception) {
+    const { statusCode } = exception;
+    if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) return statusCode;
+  }
+  return HttpStatus.INTERNAL_SERVER_ERROR;
 }
 
 function errorCodeFor(exception: unknown, status: number): string {
@@ -102,9 +116,9 @@ function messageFor(exception: unknown, status: number): string {
     }
     return exception.message;
   }
-  return status === HttpStatus.INTERNAL_SERVER_ERROR
-    ? 'An unexpected error occurred.'
-    : 'Request failed.';
+  if (status === HttpStatus.INTERNAL_SERVER_ERROR) return 'An unexpected error occurred.';
+  if (status === HttpStatus.PAYLOAD_TOO_LARGE) return 'This file is larger than the upload limit.';
+  return 'Request failed.';
 }
 
 // Populated when the global ValidationPipe's `exceptionFactory` (main.ts)

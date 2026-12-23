@@ -13,7 +13,7 @@ import {
   type MembershipRole,
 } from '@revn/db';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
-import { rangesOverlap } from '../date-range';
+import { assertValidRange, rangesOverlap } from '../date-range';
 import { assertValidDefinition, evaluateRule, type RuleDefinition } from './rule-engine';
 
 export interface CreateCommercialRuleInput {
@@ -148,6 +148,9 @@ export class CommercialRulesService {
   ): Promise<CommercialRuleVersion> {
     await this.getPlain(tenantId, ruleId);
     assertValidDefinition(input.definition);
+    const effectiveFrom = new Date(input.effectiveFrom);
+    const effectiveTo = input.effectiveTo ? new Date(input.effectiveTo) : undefined;
+    assertValidRange(effectiveFrom, effectiveTo);
 
     const last = await prisma.commercialRuleVersion.findFirst({
       where: { commercialRuleId: ruleId, tenantId },
@@ -161,8 +164,8 @@ export class CommercialRulesService {
         commercialRuleId: ruleId,
         definition: input.definition as unknown as Prisma.InputJsonValue,
         precedence: input.precedence ?? 0,
-        effectiveFrom: new Date(input.effectiveFrom),
-        effectiveTo: input.effectiveTo ? new Date(input.effectiveTo) : undefined,
+        effectiveFrom,
+        effectiveTo,
         versionNumber: (last?.versionNumber ?? 0) + 1,
         createdById: actingUserId,
         updatedById: actingUserId,
@@ -182,7 +185,14 @@ export class CommercialRulesService {
     tenantId: string,
     ruleId: string,
     versionId: string,
-    { version, approvalStatus, definition, precedence, effectiveFrom, effectiveTo }: UpdateCommercialRuleVersionInput,
+    {
+      version,
+      approvalStatus,
+      definition,
+      precedence,
+      effectiveFrom,
+      effectiveTo,
+    }: UpdateCommercialRuleVersionInput,
     actingUserId: string,
   ): Promise<CommercialRuleVersion> {
     const current = await prisma.commercialRuleVersion.findFirst({
@@ -205,21 +215,41 @@ export class CommercialRulesService {
     }
 
     const editingContent =
-      definition !== undefined || precedence !== undefined || effectiveFrom !== undefined || effectiveTo !== undefined;
+      definition !== undefined ||
+      precedence !== undefined ||
+      effectiveFrom !== undefined ||
+      effectiveTo !== undefined;
     if (editingContent && current.approvalStatus === 'APPROVED') {
       throw new UnprocessableEntityException(
         'This version is already approved and immutable — create a new version instead.',
       );
     }
+    // Same rule as AgreementsService: an approval signs off what was drafted.
+    if (editingContent && isApproving) {
+      throw new UnprocessableEntityException(
+        'Approve this version as drafted, or edit it first — not both in one step.',
+      );
+    }
     if (definition !== undefined) {
       assertValidDefinition(definition);
     }
+    const candidateFrom = effectiveFrom ? new Date(effectiveFrom) : current.effectiveFrom;
+    const candidateTo =
+      effectiveTo !== undefined
+        ? effectiveTo
+          ? new Date(effectiveTo)
+          : null
+        : current.effectiveTo;
+    assertValidRange(candidateFrom, candidateTo);
 
     const data: Prisma.CommercialRuleVersionUncheckedUpdateInput = {
-      definition: definition !== undefined ? (definition as unknown as Prisma.InputJsonValue) : undefined,
+      definition:
+        definition !== undefined ? (definition as unknown as Prisma.InputJsonValue) : undefined,
+      // Results describe the definition they ran against, not this new one.
+      testResults: definition !== undefined ? Prisma.DbNull : undefined,
       precedence,
-      effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : undefined,
-      effectiveTo: effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : undefined,
+      effectiveFrom: effectiveFrom ? candidateFrom : undefined,
+      effectiveTo: effectiveTo !== undefined ? candidateTo : undefined,
       updatedById: actingUserId,
       version: { increment: 1 },
     };
@@ -228,33 +258,47 @@ export class CommercialRulesService {
       if (current.approvalStatus === 'APPROVED') {
         throw new UnprocessableEntityException('This version is already approved.');
       }
-      const candidateFrom = effectiveFrom ? new Date(effectiveFrom) : current.effectiveFrom;
-      const candidateTo =
-        effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : current.effectiveTo;
-      const siblings = await prisma.commercialRuleVersion.findMany({
-        where: { commercialRuleId: ruleId, tenantId, approvalStatus: 'APPROVED', id: { not: versionId } },
-      });
-      const conflict = siblings.find((s) =>
-        rangesOverlap(candidateFrom, candidateTo, s.effectiveFrom, s.effectiveTo),
-      );
-      if (conflict) {
-        throw new UnprocessableEntityException(
-          `This version's effective dates overlap with an already-approved version (v${conflict.versionNumber}).`,
-        );
-      }
       data.approvalStatus = 'APPROVED';
       data.approvedById = actingUserId;
       data.approvedAt = new Date();
     }
 
     try {
-      const updated = await prisma.commercialRuleVersion.update({
-        where: { id: versionId, tenantId, version },
-        data,
+      const updated = await prisma.$transaction(async (tx) => {
+        if (isApproving) {
+          // Locks the rule, so simultaneous approvals take turns and the
+          // second one sees the first in the overlap check.
+          await tx.commercialRule.update({
+            where: { id: ruleId, tenantId },
+            data: { updatedById: actingUserId, version: { increment: 1 } },
+          });
+          const siblings = await tx.commercialRuleVersion.findMany({
+            where: {
+              commercialRuleId: ruleId,
+              tenantId,
+              approvalStatus: 'APPROVED',
+              id: { not: versionId },
+            },
+          });
+          const conflict = siblings.find((s) =>
+            rangesOverlap(candidateFrom, candidateTo, s.effectiveFrom, s.effectiveTo),
+          );
+          if (conflict) {
+            throw new UnprocessableEntityException(
+              `This version's effective dates overlap with an already-approved version (v${conflict.versionNumber}).`,
+            );
+          }
+        }
+        return tx.commercialRuleVersion.update({
+          where: { id: versionId, tenantId, version },
+          data,
+        });
       });
       await recordAuditEvent(tenantId, {
         actorId: actingUserId,
-        action: isApproving ? 'commercial_rule_version_approved' : 'commercial_rule_version_updated',
+        action: isApproving
+          ? 'commercial_rule_version_approved'
+          : 'commercial_rule_version_updated',
         objectType: 'CommercialRuleVersion',
         objectId: updated.id,
         before: current,
@@ -263,7 +307,9 @@ export class CommercialRulesService {
       return updated;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-        throw new ConflictException('This version was changed by someone else. Refresh and try again.');
+        throw new ConflictException(
+          'This version was changed by someone else. Refresh and try again.',
+        );
       }
       throw error;
     }
@@ -284,6 +330,12 @@ export class CommercialRulesService {
       throw new NotFoundException('Commercial rule version not found.');
     }
 
+    if (current.approvalStatus === 'APPROVED') {
+      throw new UnprocessableEntityException(
+        'This version is already approved. Its test results are part of the approval record.',
+      );
+    }
+
     const definition = current.definition as unknown as RuleDefinition;
     const results = input.cases.map((testCase) => {
       const { result, trace } = evaluateRule(definition, testCase.input);
@@ -300,7 +352,10 @@ export class CommercialRulesService {
 
     const updated = await prisma.commercialRuleVersion.update({
       where: { id: versionId, tenantId },
-      data: { testResults: testResults as unknown as Prisma.InputJsonValue, updatedById: actingUserId },
+      data: {
+        testResults: testResults as unknown as Prisma.InputJsonValue,
+        updatedById: actingUserId,
+      },
     });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,

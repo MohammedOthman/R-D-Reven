@@ -22,6 +22,7 @@ import { MAX_EVIDENCE_FILE_SIZE_BYTES } from '../evidence-outcomes.constants';
 import { RoleGuard } from '../../identity-tenant/tenants/guards/role.guard';
 import { RequireRole } from '../../identity-tenant/tenants/decorators/require-role.decorator';
 import { CurrentUser } from '../../identity-tenant/auth/decorators/current-user.decorator';
+import { attachmentDisposition } from '../../../common/content-disposition';
 import type { JwtPayload } from '../../identity-tenant/auth/jwt-payload.type';
 
 // Same "Evidence/outcomes" row as Contributions/Outcomes — see docs/DECISIONS.md.
@@ -64,15 +65,8 @@ export class EvidenceController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const file = await this.evidenceService.getFile(tenantId, evidenceId, claims.sub);
-    const encodedName = encodeURIComponent(file.fileName).replace(
-      /['()*]/g,
-      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-    );
     reply.header('Content-Type', 'application/octet-stream');
-    reply.header(
-      'Content-Disposition',
-      `attachment; filename="evidence"; filename*=UTF-8''${encodedName}`,
-    );
+    reply.header('Content-Disposition', attachmentDisposition(file.fileName, 'evidence'));
     reply.header('Cache-Control', 'private, no-store');
     reply.header('X-Content-Type-Options', 'nosniff');
     return file.content;

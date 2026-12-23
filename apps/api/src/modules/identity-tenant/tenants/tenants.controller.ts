@@ -13,6 +13,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { TenantsService } from './tenants.service';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
+import { PilotLockGuard } from '../auth/guards/pilot-lock.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RoleGuard } from './guards/role.guard';
 import { RequireRole } from './decorators/require-role.decorator';
@@ -58,7 +59,7 @@ export class TenantsController {
   }
 
   @Patch(':tenantId')
-  @UseGuards(RoleGuard)
+  @UseGuards(RoleGuard, PilotLockGuard)
   @RequireRole('OWNER', 'ADMIN')
   @ApiOperation({ summary: "Update an organization's settings — owner/admin only." })
   async update(@Param('tenantId') tenantId: string, @Body() dto: UpdateTenantDto) {

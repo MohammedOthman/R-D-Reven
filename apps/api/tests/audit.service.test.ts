@@ -206,7 +206,9 @@ describe('exportAuditEventsCsv — AUD-03 / RPT-02 / T-022', () => {
 
     expect(recordCount).toBe(1);
     const lines = csv.split('\n');
-    expect(lines[0]).toBe('Time,Actor ID,Action,Object Type,Object ID,Correlation ID,Before,After');
+    expect(lines[0]).toBe(
+      '\ufeffTime,Actor ID,Action,Object Type,Object ID,Correlation ID,Before,After',
+    );
     expect(lines[1]).toBe(
       '2026-01-01T00:00:00.000Z,user-1,outcome_verified,Outcome,outcome-1,corr-1,"{""status"":""SUBMITTED""}","{""status"":""VERIFIED""}"',
     );

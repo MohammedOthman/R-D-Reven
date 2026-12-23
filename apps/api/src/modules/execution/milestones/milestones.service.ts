@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, prisma, type Milestone } from '@revn/db';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 
 export interface CreateMilestoneInput {
@@ -39,6 +40,7 @@ export class MilestonesService {
     actingUserId: string,
   ): Promise<Milestone> {
     await this.assertInitiativeExists(tenantId, initiativeId);
+    await assertActiveMembers(tenantId, [input.ownerId]);
 
     let order = input.order;
     if (order === undefined) {
@@ -86,6 +88,7 @@ export class MilestonesService {
     if (!existing) {
       throw new NotFoundException('Milestone not found.');
     }
+    if (data.ownerId !== existing.ownerId) await assertActiveMembers(tenantId, [data.ownerId]);
 
     try {
       const updated = await prisma.milestone.update({

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, prisma, type Initiative, type InitiativeStage } from '@revn/db';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 import { toCsv } from '../../../common/csv';
 
@@ -20,17 +21,18 @@ export interface CreateInitiativeInput {
   targetDate?: string;
 }
 
+/** On the clearable fields `null` removes the value and `undefined` leaves it alone. */
 export interface UpdateInitiativeInput {
   version: number;
   stage?: InitiativeStage;
   lastTransitionReason?: string;
   objective?: string;
-  successMeasure?: Record<string, unknown>;
+  successMeasure?: Record<string, unknown> | null;
   visibility?: string;
-  health?: string;
-  ownerId?: string;
-  startDate?: string;
-  targetDate?: string;
+  health?: string | null;
+  ownerId?: string | null;
+  startDate?: string | null;
+  targetDate?: string | null;
   completionDisposition?: string;
   remainingActionsTreatment?: string;
   completionOverrideReason?: string;
@@ -53,6 +55,9 @@ const VALID_TRANSITIONS: Record<InitiativeStage, InitiativeStage[]> = {
   COMPLETED: [],
   CANCELLED: [],
 };
+
+const toDate = (value: string | null | undefined) =>
+  value ? new Date(value) : (value as null | undefined);
 
 @Injectable()
 export class InitiativesService {
@@ -167,6 +172,7 @@ export class InitiativesService {
     if (!partnership) {
       throw new NotFoundException('Partnership not found.');
     }
+    await assertActiveMembers(tenantId, [input.ownerId]);
 
     const initiative = await prisma.initiative.create({
       data: {
@@ -216,8 +222,12 @@ export class InitiativesService {
     actingUserId: string,
   ): Promise<Initiative> {
     const current = await this.getPlain(tenantId, initiativeId);
+    if (data.ownerId !== current.ownerId) await assertActiveMembers(tenantId, [data.ownerId]);
 
     const targetStage = stage ?? current.stage;
+    // Result, treatment and time belong to the moment of completion. Later
+    // edits to a finished initiative must not move or rewrite them.
+    const completing = targetStage === 'COMPLETED' && current.stage !== 'COMPLETED';
     if (stage && stage !== current.stage) {
       if (!VALID_TRANSITIONS[current.stage].includes(stage)) {
         throw new UnprocessableEntityException(
@@ -235,7 +245,7 @@ export class InitiativesService {
     }
 
     let cancelRemainingActions = false;
-    if (targetStage === 'COMPLETED' && current.stage !== 'COMPLETED') {
+    if (completing) {
       if (!completionDisposition) {
         throw new UnprocessableEntityException(
           'Completing an initiative requires a completion disposition.',
@@ -244,14 +254,6 @@ export class InitiativesService {
       if (!remainingActionsTreatment) {
         throw new UnprocessableEntityException(
           'Completing an initiative requires a remaining-actions treatment.',
-        );
-      }
-      const blockedActions = await prisma.action.count({
-        where: { initiativeId, tenantId, status: 'BLOCKED' },
-      });
-      if (blockedActions > 0 && !completionOverrideReason?.trim()) {
-        throw new UnprocessableEntityException(
-          'This initiative cannot complete with unresolved blocking actions unless an authorized override is documented.',
         );
       }
       cancelRemainingActions = remainingActionsTreatment === 'CANCEL_REMAINING';
@@ -263,38 +265,52 @@ export class InitiativesService {
           where: { id: initiativeId, tenantId, version },
           data: {
             ...data,
-            successMeasure: data.successMeasure as Prisma.InputJsonValue | undefined,
+            successMeasure:
+              data.successMeasure === null
+                ? Prisma.DbNull
+                : (data.successMeasure as Prisma.InputJsonValue | undefined),
             visibility: data.visibility as Initiative['visibility'] | undefined,
             health: data.health as Initiative['health'] | undefined,
-            startDate: data.startDate ? new Date(data.startDate) : undefined,
-            targetDate: data.targetDate ? new Date(data.targetDate) : undefined,
+            startDate: toDate(data.startDate),
+            targetDate: toDate(data.targetDate),
             stage: targetStage,
             lastTransitionReason:
               stage && stage !== current.stage
                 ? lastTransitionReason
                 : current.lastTransitionReason,
-            completionDisposition:
-              targetStage === 'COMPLETED'
-                ? (completionDisposition as Initiative['completionDisposition'])
-                : current.completionDisposition,
-            remainingActionsTreatment:
-              targetStage === 'COMPLETED'
-                ? (remainingActionsTreatment as Initiative['remainingActionsTreatment'])
-                : current.remainingActionsTreatment,
-            completionOverrideReason:
-              targetStage === 'COMPLETED'
-                ? completionOverrideReason
-                : current.completionOverrideReason,
-            completedAt: targetStage === 'COMPLETED' ? new Date() : current.completedAt,
+            ...(completing
+              ? {
+                  completionDisposition:
+                    completionDisposition as Initiative['completionDisposition'],
+                  remainingActionsTreatment:
+                    remainingActionsTreatment as Initiative['remainingActionsTreatment'],
+                  completionOverrideReason,
+                  completedAt: new Date(),
+                }
+              : {}),
             updatedById: actingUserId,
             version: { increment: 1 },
           },
         });
 
+        // Counted after the update above has locked the initiative.
+        // ActionsService takes the same lock before changing an action, so
+        // none can become Blocked between this check and the commit.
+        if (completing && !completionOverrideReason?.trim()) {
+          const blockedActions = await tx.action.count({
+            where: { initiativeId, tenantId, status: 'BLOCKED' },
+          });
+          if (blockedActions > 0) {
+            throw new UnprocessableEntityException(
+              'This initiative cannot complete with unresolved blocking actions unless an authorized override is documented.',
+            );
+          }
+        }
+
         if (cancelRemainingActions) {
           await tx.action.updateMany({
             where: { initiativeId, tenantId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
-            data: { status: 'CANCELLED', updatedById: actingUserId },
+            data: { status: 'CANCELLED', updatedById: actingUserId, version: { increment: 1 } },
           });
         }
 

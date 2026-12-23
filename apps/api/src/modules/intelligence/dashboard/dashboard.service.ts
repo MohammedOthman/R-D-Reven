@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   prisma,
+  type Prisma,
   type Action,
   type Decision,
   type Initiative,
@@ -9,6 +10,8 @@ import {
 } from '@revn/db';
 
 const LIST_LIMIT = 10;
+/** Blocked work is listed first, but always leaves this much room for overdue work. */
+const OVERDUE_RESERVE = LIST_LIMIT / 2;
 // "Reviews due" reads Partnership.nextReviewAt directly — the field every
 // prior feature already treats as the authoritative "when's the next
 // review" signal (set on activation and propagated by Review completion) —
@@ -16,6 +19,21 @@ const LIST_LIMIT = 10;
 // overdue = already past. No PRD-named cutoff exists for "soon," so a week
 // is a documented, reasonable choice.
 const DUE_SOON_WINDOW_DAYS = 7;
+
+/**
+ * Date-only fields are stored as midnight UTC of the calendar day, so "today"
+ * has to be expressed the same way: the organization's own calendar date, at
+ * midnight UTC. Work due today is not overdue until that day has ended there.
+ */
+export function startOfToday(now: Date, timezone: string): Date {
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+  return new Date(`${today}T00:00:00.000Z`);
+}
 
 export interface DashboardResponse {
   kpis: {
@@ -50,7 +68,19 @@ export class DashboardService {
    */
   async get(tenantId: string): Promise<DashboardResponse> {
     const now = new Date();
+    const { timezone } = await prisma.tenant.findUniqueOrThrow({
+      where: { id: tenantId },
+      select: { timezone: true },
+    });
+    const today = startOfToday(now, timezone);
     const dueSoonCutoff = new Date(now.getTime() + DUE_SOON_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+
+    // A finished relationship has no next review, whatever date it last held.
+    const reviewsDueWhere = {
+      tenantId,
+      stage: { notIn: ['TERMINATED', 'ARCHIVED'] },
+      nextReviewAt: { lte: dueSoonCutoff },
+    } satisfies Prisma.PartnershipWhereInput;
 
     const [
       activePartnerships,
@@ -81,9 +111,9 @@ export class DashboardService {
         orderBy: { createdAt: 'asc' },
         take: LIST_LIMIT,
       }),
-      prisma.partnership.count({ where: { tenantId, nextReviewAt: { lte: dueSoonCutoff } } }),
+      prisma.partnership.count({ where: reviewsDueWhere }),
       prisma.partnership.findMany({
-        where: { tenantId, nextReviewAt: { lte: dueSoonCutoff } },
+        where: reviewsDueWhere,
         orderBy: { nextReviewAt: 'asc' },
         take: LIST_LIMIT,
       }),
@@ -96,7 +126,14 @@ export class DashboardService {
         take: LIST_LIMIT,
       }),
       prisma.action.findMany({
-        where: { tenantId, status: 'BLOCKED' },
+        where: {
+          tenantId,
+          status: 'BLOCKED',
+          OR: [
+            { initiativeId: null },
+            { initiative: { stage: { notIn: ['COMPLETED', 'CANCELLED'] } } },
+          ],
+        },
         orderBy: { updatedAt: 'desc' },
         take: LIST_LIMIT,
       }),
@@ -106,20 +143,22 @@ export class DashboardService {
         take: LIST_LIMIT,
       }),
       prisma.initiative.findMany({
-        where: { tenantId, stage: 'ACTIVE', targetDate: { lt: now } },
+        where: { tenantId, stage: 'ACTIVE', targetDate: { lt: today } },
         orderBy: { targetDate: 'asc' },
         take: LIST_LIMIT,
       }),
     ]);
 
     // "Needing attention" = blocked outright, or active with a missed target
-    // date — deduplicated by id since an initiative could theoretically be
-    // both (blocked and overdue), and the two source queries could overlap.
+    // date — deduplicated by id, since an initiative blocked between the two
+    // queries can come back from both.
+    const overdue = overdueInitiativeRecords.filter(
+      (i) => !blockedInitiativeRecords.some((b) => b.id === i.id),
+    );
+    const overdueSlots = Math.min(overdue.length, OVERDUE_RESERVE);
     const initiativesNeedingAttention = [
-      ...blockedInitiativeRecords,
-      ...overdueInitiativeRecords.filter(
-        (i) => !blockedInitiativeRecords.some((b) => b.id === i.id),
-      ),
+      ...blockedInitiativeRecords.slice(0, LIST_LIMIT - overdueSlots),
+      ...overdue,
     ].slice(0, LIST_LIMIT);
 
     return {

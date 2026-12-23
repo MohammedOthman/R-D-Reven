@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, prisma, type Review, type ReviewStage } from '@revn/db';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 
 export interface CreateReviewInput {
@@ -83,6 +84,7 @@ export class ReviewsService {
     if (!partnership) {
       throw new NotFoundException('Partnership not found.');
     }
+    await assertActiveMembers(tenantId, [input.ownerId, ...(input.participantUserIds ?? [])]);
 
     const review = await prisma.review.create({
       data: {
@@ -113,8 +115,13 @@ export class ReviewsService {
     actingUserId: string,
   ): Promise<Review> {
     const current = await this.getPlain(tenantId, reviewId);
+    await assertActiveMembers(tenantId, [
+      data.ownerId === current.ownerId ? undefined : data.ownerId,
+      ...(data.participantUserIds ?? []).filter((id) => !current.participantUserIds.includes(id)),
+    ]);
 
     const targetStage = stage ?? current.stage;
+    const completing = targetStage === 'COMPLETED' && current.stage !== 'COMPLETED';
     if (stage && stage !== current.stage) {
       if (!VALID_TRANSITIONS[current.stage].includes(stage)) {
         throw new UnprocessableEntityException(
@@ -160,16 +167,18 @@ export class ReviewsService {
             stage: targetStage,
             ...(snapshotFields ?? {}),
             nextReviewAt: nextReviewAt ? new Date(nextReviewAt) : current.nextReviewAt,
-            completedAt: targetStage === 'COMPLETED' ? new Date() : current.completedAt,
+            completedAt: completing ? new Date() : undefined,
             updatedById: actingUserId,
             version: { increment: 1 },
           },
         });
 
-        if (targetStage === 'COMPLETED' && nextReviewAt) {
+        // Only completing a review sets the partnership's next date. Editing
+        // an old one later must not overwrite what a newer review decided.
+        if (completing && nextReviewAt) {
           await tx.partnership.update({
             where: { id: current.partnershipId },
-            data: { nextReviewAt: new Date(nextReviewAt) },
+            data: { nextReviewAt: new Date(nextReviewAt), version: { increment: 1 } },
           });
         }
 

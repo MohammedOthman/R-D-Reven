@@ -17,8 +17,14 @@ class FakePrismaClientKnownRequestError extends Error {
   }
 }
 
+const txClient = {
+  $queryRaw: vi.fn(async () => []),
+  action: { update: (...args: unknown[]) => actionUpdate(...args) },
+};
+
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     initiative: { findFirst: (...args: unknown[]) => initiativeFindFirst(...args) },
     review: { findFirst: (...args: unknown[]) => reviewFindFirst(...args) },
     milestone: { findFirst: (...args: unknown[]) => milestoneFindFirst(...args) },

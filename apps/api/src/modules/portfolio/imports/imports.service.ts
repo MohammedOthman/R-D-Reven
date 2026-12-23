@@ -15,7 +15,7 @@ import {
   type ImportTargetField,
 } from './imports.constants';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
-import { csvEscape } from '../../../common/csv';
+import { toReimportableCsv } from '../../../common/csv';
 
 interface UploadedFile {
   filename: string;
@@ -142,6 +142,18 @@ function evaluateRows(
   return { evaluated, counts };
 }
 
+/**
+ * Marks a staged row as applied. The conditional write locks the row, so a
+ * second commit waits here, then finds it taken and leaves it alone.
+ */
+async function claimRow(tx: Prisma.TransactionClient, rowId: string): Promise<boolean> {
+  const { count } = await tx.importRow.updateMany({
+    where: { id: rowId, committedAt: null },
+    data: { committedAt: new Date() },
+  });
+  return count === 1;
+}
+
 @Injectable()
 export class ImportsService {
   private readonly logger = new Logger(ImportsService.name);
@@ -235,34 +247,35 @@ export class ImportsService {
 
     const { evaluated, counts } = evaluateRows(rows, mapping, existingPartners);
 
-    await prisma.$transaction(
-      evaluated.map((r) =>
-        prisma.importRow.update({
-          where: { id: r.id },
+    try {
+      await prisma.$transaction([
+        // First, so a stale version rolls back before any staged row changes.
+        prisma.importBatch.update({
+          where: { id: batchId, tenantId, version, rows: { none: { committedAt: { not: null } } } },
           data: {
-            disposition: r.disposition,
-            matchReason: r.matchReason,
-            rejectReason: r.rejectReason,
-            matchedPartnerId: r.matchedPartnerId,
+            fieldMapping: mapping as Prisma.InputJsonValue,
+            status: 'MAPPED',
+            mappedAt: new Date(),
+            createdCount: counts.CREATE,
+            updatedCount: counts.UPDATE,
+            skippedCount: counts.SKIP,
+            rejectedCount: counts.REJECT,
+            version: { increment: 1 },
           },
         }),
-      ),
-    );
-
-    try {
-      await prisma.importBatch.update({
-        where: { id: batchId, tenantId, version },
-        data: {
-          fieldMapping: mapping as Prisma.InputJsonValue,
-          status: 'MAPPED',
-          mappedAt: new Date(),
-          createdCount: counts.CREATE,
-          updatedCount: counts.UPDATE,
-          skippedCount: counts.SKIP,
-          rejectedCount: counts.REJECT,
-          version: { increment: 1 },
-        },
-      });
+        ...evaluated.map((r) =>
+          prisma.importRow.update({
+            where: { id: r.id },
+            data: {
+              disposition: r.disposition,
+              // null, not undefined: a remapped row must lose its old reasons.
+              matchReason: r.matchReason ?? null,
+              rejectReason: r.rejectReason ?? null,
+              matchedPartnerId: r.matchedPartnerId ?? null,
+            },
+          }),
+        ),
+      ]);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
@@ -299,9 +312,10 @@ export class ImportsService {
     const batch = await this.getBatchOnly(tenantId, batchId);
 
     // T-003: re-committing an already-committed batch returns the existing
-    // result rather than reprocessing or erroring — the batch's own
-    // COMMITTED state (and each row's `committedPartnerId`) is what makes
-    // this endpoint idempotent, not a generic Idempotency-Key cache.
+    // result rather than reprocessing or erroring. The same holds for two
+    // commits at once and for a retry after a crash: each row is claimed and
+    // written in one transaction, so exactly one commit ever applies it, and
+    // the totals are read back from the rows rather than counted in memory.
     if (batch.status === 'COMMITTED') {
       return this.get(tenantId, batchId);
     }
@@ -320,120 +334,47 @@ export class ImportsService {
     });
     const memberIdByEmail = new Map(members.map((m) => [m.user.email.toLowerCase(), m.user.id]));
 
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    let rejected = 0;
-
     for (const row of rows) {
       const willCommit =
         row.disposition === 'CREATE' ||
         row.disposition === 'UPDATE' ||
         (row.disposition === 'SKIP' && row.forceCreate);
-
-      if (!willCommit) {
-        if (row.disposition === 'REJECT') rejected++;
-        else skipped++;
-        continue;
-      }
+      if (!willCommit || row.committedAt) continue;
 
       const get = fieldGetter(row.rawData, mapping);
-      const legalName = get('legalName')!;
-      const displayName = get('displayName') || legalName;
-      const segment = get('segment');
-      const domains = extractDomains(get('domains'));
-      const motion = get('motion');
-      const objective = get('objective');
-      const cadence = get('cadence');
-      const ownerEmail = get('ownerEmail')?.toLowerCase();
-      const sponsorEmail = get('sponsorEmail')?.toLowerCase();
-      const ownerId = ownerEmail ? memberIdByEmail.get(ownerEmail) : undefined;
-      const sponsorId = sponsorEmail ? memberIdByEmail.get(sponsorEmail) : undefined;
-
       try {
         if (row.disposition === 'UPDATE' && row.matchedPartnerId) {
-          const partner = await prisma.partner.update({
-            where: { id: row.matchedPartnerId, tenantId },
-            data: {
-              displayName,
-              segment,
-              domains,
-              updatedById: actingUserId,
-              version: { increment: 1 },
-            },
-          });
-          await prisma.importRow.update({
-            where: { id: row.id },
-            data: { committedPartnerId: partner.id, committedAt: new Date() },
-          });
-          updated++;
+          await this.commitUpdate(tenantId, row.id, row.matchedPartnerId, get, actingUserId);
         } else {
-          const result = await prisma.$transaction(async (tx) => {
-            const partner = await tx.partner.create({
-              data: {
-                tenantId,
-                legalName,
-                displayName,
-                segment,
-                domains,
-                createdById: actingUserId,
-                updatedById: actingUserId,
-              },
-            });
-            const partnership = await tx.partnership.create({
-              data: {
-                tenantId,
-                partnerId: partner.id,
-                motion,
-                objective,
-                cadence,
-                ownerId,
-                sponsorId,
-                createdById: actingUserId,
-                updatedById: actingUserId,
-              },
-            });
-            return { partner, partnership };
-          });
-          await prisma.importRow.update({
-            where: { id: row.id },
-            data: {
-              committedPartnerId: result.partner.id,
-              committedPartnershipId: result.partnership.id,
-              committedAt: new Date(),
-            },
-          });
-          created++;
-          // PRD-required analytics event, same shape as the manual-create path.
-          this.logger.log(
-            `partnership_created relationship_id=${result.partnership.id} source=csv owner=${ownerId ?? '(none)'} motion=${motion ?? '(none)'}`,
-          );
-          await recordAuditEvent(tenantId, {
-            actorId: actingUserId,
-            action: 'partnership_created',
-            objectType: 'Partnership',
-            objectId: result.partnership.id,
-            after: result.partnership,
-          });
+          await this.commitCreate(tenantId, row.id, get, memberIdByEmail, actingUserId);
         }
       } catch {
         // FLOW-A explicitly allows partial commit — a row that validated
         // cleanly at preview time but fails here (e.g. another row in the
         // same batch just took the same legal name) doesn't fail the whole
         // batch; it's recorded as rejected instead.
-        await prisma.importRow.update({
-          where: { id: row.id },
+        await prisma.importRow.updateMany({
+          where: { id: row.id, committedAt: null },
           data: {
             disposition: 'REJECT',
             rejectReason: 'Failed during commit — likely a duplicate created since preview.',
           },
         });
-        rejected++;
       }
     }
 
-    const committedBatch = await prisma.importBatch.update({
-      where: { id: batchId, tenantId },
+    const settled = await prisma.importRow.findMany({
+      where: { batchId, tenantId },
+      select: { disposition: true, committedAt: true },
+    });
+    const committed = settled.filter((r) => r.committedAt);
+    const updated = committed.filter((r) => r.disposition === 'UPDATE').length;
+    const created = committed.length - updated;
+    const rejected = settled.filter((r) => r.disposition === 'REJECT').length;
+    const skipped = settled.length - committed.length - rejected;
+
+    const { count: finalized } = await prisma.importBatch.updateMany({
+      where: { id: batchId, tenantId, status: 'MAPPED' },
       data: {
         status: 'COMMITTED',
         committedAt: new Date(),
@@ -444,19 +385,115 @@ export class ImportsService {
         rejectedCount: rejected,
       },
     });
+    // Zero means a simultaneous commit finished first and already reported.
+    if (finalized === 1) {
+      this.logger.log(
+        `portfolio_import_completed batch_id=${batchId} created=${created} updated=${updated} skipped=${skipped} rejected=${rejected}`,
+      );
+      await recordAuditEvent(tenantId, {
+        actorId: actingUserId,
+        action: 'import_batch_committed',
+        objectType: 'ImportBatch',
+        objectId: batchId,
+        after: await this.getBatchOnly(tenantId, batchId),
+      });
+    }
 
+    return this.get(tenantId, batchId);
+  }
+
+  /** Writes only what the file supplied: an unmapped column or an empty cell leaves the partner's own value alone. */
+  private async commitUpdate(
+    tenantId: string,
+    rowId: string,
+    partnerId: string,
+    get: (field: ImportTargetField) => string | undefined,
+    actingUserId: string,
+  ): Promise<void> {
+    const domains = extractDomains(get('domains'));
+    const change = await prisma.$transaction(async (tx) => {
+      if (!(await claimRow(tx, rowId))) return null;
+      const before = await tx.partner.findFirstOrThrow({ where: { id: partnerId, tenantId } });
+      const after = await tx.partner.update({
+        where: { id: partnerId, tenantId },
+        data: {
+          displayName: get('displayName'),
+          segment: get('segment'),
+          domains: domains.length > 0 ? domains : undefined,
+          updatedById: actingUserId,
+          version: { increment: 1 },
+        },
+      });
+      await tx.importRow.update({ where: { id: rowId }, data: { committedPartnerId: partnerId } });
+      return { before, after };
+    });
+    if (!change) return;
+    await recordAuditEvent(tenantId, {
+      actorId: actingUserId,
+      action: 'partner_updated',
+      objectType: 'Partner',
+      objectId: partnerId,
+      ...change,
+    });
+  }
+
+  private async commitCreate(
+    tenantId: string,
+    rowId: string,
+    get: (field: ImportTargetField) => string | undefined,
+    memberIdByEmail: Map<string, string>,
+    actingUserId: string,
+  ): Promise<void> {
+    const legalName = get('legalName')!;
+    const motion = get('motion');
+    const ownerId = memberIdByEmail.get(get('ownerEmail')?.toLowerCase() ?? '');
+    const sponsorId = memberIdByEmail.get(get('sponsorEmail')?.toLowerCase() ?? '');
+
+    const partnership = await prisma.$transaction(async (tx) => {
+      if (!(await claimRow(tx, rowId))) return null;
+      const partner = await tx.partner.create({
+        data: {
+          tenantId,
+          legalName,
+          displayName: get('displayName') || legalName,
+          segment: get('segment'),
+          domains: extractDomains(get('domains')),
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+      });
+      const created = await tx.partnership.create({
+        data: {
+          tenantId,
+          partnerId: partner.id,
+          motion,
+          objective: get('objective'),
+          cadence: get('cadence'),
+          ownerId,
+          sponsorId,
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+      });
+      await tx.importRow.update({
+        where: { id: rowId },
+        data: { committedPartnerId: partner.id, committedPartnershipId: created.id },
+      });
+      return created;
+    });
+    if (!partnership) return;
+
+    // PRD-required analytics event, same shape as the manual-create path.
     this.logger.log(
-      `portfolio_import_completed batch_id=${batchId} created=${created} updated=${updated} skipped=${skipped} rejected=${rejected}`,
+      `partnership_created relationship_id=${partnership.id} source=csv owner=${ownerId ?? '(none)'} motion=${motion ?? '(none)'}`,
     );
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
-      action: 'import_batch_committed',
-      objectType: 'ImportBatch',
-      objectId: batchId,
-      after: committedBatch,
+      action: 'partnership_created',
+      objectType: 'Partnership',
+      objectId: partnership.id,
+      after: partnership,
     });
-
-    return this.get(tenantId, batchId);
   }
 
   async rejectedCsv(tenantId: string, batchId: string): Promise<{ fileName: string; csv: string }> {
@@ -464,20 +501,18 @@ export class ImportsService {
     const rejectedRows = batch.rows.filter((r) => r.disposition === 'REJECT');
 
     const headers = ['rowNumber', 'reason', ...batch.columnHeaders];
-    const lines = [headers.map(csvEscape).join(',')];
-    for (const row of rejectedRows) {
+    const rows = rejectedRows.map((row) => {
       const raw = (row.rawData ?? {}) as Record<string, string>;
-      const line = [
+      return [
         String(row.rowNumber),
         row.rejectReason ?? '',
         ...batch.columnHeaders.map((h) => raw[h] ?? ''),
       ];
-      lines.push(line.map(csvEscape).join(','));
-    }
+    });
 
     return {
       fileName: `${batch.fileName.replace(/\.csv$/i, '')}-rejected.csv`,
-      csv: lines.join('\n'),
+      csv: toReimportableCsv(headers, rows),
     };
   }
 }

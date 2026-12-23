@@ -6,8 +6,18 @@ const membershipCount = vi.fn();
 const membershipUpdate = vi.fn();
 const membershipFindMany = vi.fn();
 
+const txClient = {
+  $queryRaw: vi.fn(async () => []),
+  membership: {
+    findFirst: (...args: unknown[]) => membershipFindFirst(...args),
+    count: (...args: unknown[]) => membershipCount(...args),
+    update: (...args: unknown[]) => membershipUpdate(...args),
+  },
+};
+
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     membership: {
       findMany: (...args: unknown[]) => membershipFindMany(...args),
       findFirst: (...args: unknown[]) => membershipFindFirst(...args),

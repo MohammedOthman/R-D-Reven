@@ -112,7 +112,9 @@ export function scoreAccounts(accounts: readonly FeatureAccount[]): SimilarityEd
         (sum, component) => sum + SIMILARITY_WEIGHTS[component.family] * component.score,
         0,
       );
-      edges.push({ source: a.id, target: b.id, score, components });
+      // Two companies with nothing in common are not weakly connected, they
+      // are not connected. An edge has to be able to say why it exists.
+      if (score > 0) edges.push({ source: a.id, target: b.id, score, components });
     }
   }
   return edges;

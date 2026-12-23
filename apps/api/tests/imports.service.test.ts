@@ -12,6 +12,15 @@ const importRowFindMany = vi.fn();
 const importRowCreateMany = vi.fn();
 const importRowFindFirst = vi.fn();
 const importRowUpdate = vi.fn();
+const importBatchUpdateMany = vi.fn(async (_args: unknown) => ({ count: 1 }));
+let stagedRows: { id: string; committedAt?: Date }[] = [];
+/** Claims a row the way the conditional UPDATE does: once. */
+const importRowUpdateMany = vi.fn(async ({ where }: { where: { id: string } }) => {
+  const row = stagedRows.find((r) => r.id === where.id);
+  if (!row || row.committedAt) return { count: 0 };
+  row.committedAt = new Date();
+  return { count: 1 };
+});
 const partnerFindMany = vi.fn();
 const partnerCreate = vi.fn();
 const partnerUpdate = vi.fn();
@@ -33,7 +42,15 @@ class FakePrismaClientKnownRequestError extends Error {
 }
 
 const txClient = {
-  partner: { create: (...args: unknown[]) => partnerCreate(...args) },
+  importRow: {
+    update: (...args: unknown[]) => importRowUpdate(...args),
+    updateMany: (args: { where: { id: string } }) => importRowUpdateMany(args),
+  },
+  partner: {
+    create: (...args: unknown[]) => partnerCreate(...args),
+    update: (...args: unknown[]) => partnerUpdate(...args),
+    findFirstOrThrow: async () => ({ id: 'p1' }),
+  },
   partnership: { create: (...args: unknown[]) => partnershipCreate(...args) },
 };
 
@@ -43,6 +60,7 @@ vi.mock('@revn/db', () => ({
       findFirst: (...args: unknown[]) => importBatchFindFirst(...args),
       create: (...args: unknown[]) => importBatchCreate(...args),
       update: (...args: unknown[]) => importBatchUpdate(...args),
+      updateMany: (args: unknown) => importBatchUpdateMany(args),
     },
     importRow: {
       findMany: (...args: unknown[]) => importRowFindMany(...args),
@@ -212,7 +230,8 @@ describe('ImportsService.setMapping', () => {
 
     expect(transactionMock).toHaveBeenCalledTimes(1);
     const updateCalls = transactionMock.mock.calls[0]![0] as unknown[];
-    expect(updateCalls).toHaveLength(5);
+    // The versioned batch update, then one per row.
+    expect(updateCalls).toHaveLength(6);
 
     expect(importBatchUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -295,7 +314,7 @@ describe('ImportsService.commit', () => {
     importBatchFindFirst.mockResolvedValueOnce(
       batch({ status: 'MAPPED', fieldMapping: { legalName: 'Company', domains: 'Domain' } }),
     );
-    importRowFindMany.mockResolvedValue([
+    stagedRows = [
       {
         id: 'r1',
         rowNumber: 1,
@@ -328,13 +347,13 @@ describe('ImportsService.commit', () => {
         matchedPartnerId: null,
         forceCreate: false,
       },
-    ]);
+    ] as typeof stagedRows;
+    importRowFindMany.mockResolvedValue(stagedRows);
     membershipFindMany.mockResolvedValue([]);
     partnerCreate.mockResolvedValue({ id: 'new-partner' });
     partnershipCreate.mockResolvedValue({ id: 'new-partnership' });
     partnerUpdate.mockResolvedValue({ id: 'p1' });
-    importBatchUpdate.mockResolvedValue(batch({ status: 'COMMITTED' }));
-    importBatchFindFirst.mockResolvedValueOnce(batchWithRows({ status: 'COMMITTED' }));
+    importBatchFindFirst.mockResolvedValue(batchWithRows({ status: 'COMMITTED' }));
     const service = new ImportsService();
 
     await service.commit('tenant-1', 'batch-1', 'user-1');
@@ -345,7 +364,7 @@ describe('ImportsService.commit', () => {
     expect(partnerUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'p1', tenantId: 'tenant-1' } }),
     );
-    expect(importBatchUpdate).toHaveBeenCalledWith(
+    expect(importBatchUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           status: 'COMMITTED',
@@ -362,7 +381,7 @@ describe('ImportsService.commit', () => {
     importBatchFindFirst.mockResolvedValueOnce(
       batch({ status: 'MAPPED', fieldMapping: { legalName: 'Company' } }),
     );
-    importRowFindMany.mockResolvedValue([
+    stagedRows = [
       {
         id: 'r1',
         rowNumber: 1,
@@ -371,12 +390,12 @@ describe('ImportsService.commit', () => {
         matchedPartnerId: 'p1',
         forceCreate: true,
       },
-    ]);
+    ] as typeof stagedRows;
+    importRowFindMany.mockResolvedValue(stagedRows);
     membershipFindMany.mockResolvedValue([]);
     partnerCreate.mockResolvedValue({ id: 'forced-partner' });
     partnershipCreate.mockResolvedValue({ id: 'forced-partnership' });
-    importBatchUpdate.mockResolvedValue(batch({ status: 'COMMITTED' }));
-    importBatchFindFirst.mockResolvedValueOnce(batchWithRows({ status: 'COMMITTED' }));
+    importBatchFindFirst.mockResolvedValue(batchWithRows({ status: 'COMMITTED' }));
     const service = new ImportsService();
 
     await service.commit('tenant-1', 'batch-1', 'user-1');
@@ -384,7 +403,7 @@ describe('ImportsService.commit', () => {
     expect(partnerCreate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ legalName: 'Forced Co' }) }),
     );
-    expect(importBatchUpdate).toHaveBeenCalledWith(
+    expect(importBatchUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ createdCount: 1, skippedCount: 0 }),
       }),

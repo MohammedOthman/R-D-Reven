@@ -4,6 +4,7 @@ import { MembersService } from './members.service';
 import { UpdateMemberDto } from './dto/update-member.dto';
 import { RoleGuard } from '../tenants/guards/role.guard';
 import { RequireRole } from '../tenants/decorators/require-role.decorator';
+import { PilotLockGuard } from '../auth/guards/pilot-lock.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.type';
 
@@ -57,6 +58,7 @@ export class MembersController {
   }
 
   @Patch(':membershipId')
+  @UseGuards(PilotLockGuard)
   @ApiOperation({ summary: "Change a member's role or status — owner/admin only." })
   async update(
     @Param('tenantId') tenantId: string,

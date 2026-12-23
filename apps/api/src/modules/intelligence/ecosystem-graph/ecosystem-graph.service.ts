@@ -81,16 +81,14 @@ export class EcosystemGraphService {
         where: { tenantId, status: 'ACTIVE' },
         orderBy: { name: 'asc' },
       }),
-      prisma.accountSimilarityEdge.findMany({ where: { tenantId } }),
+      // Graphs stored before zero-score pairs were dropped still hold some.
+      prisma.accountSimilarityEdge.findMany({ where: { tenantId, score: { gt: 0 } } }),
     ]);
 
     const features = (accounts as AccountRow[]).map(toFeatureAccount);
     const activeIds = new Set(features.map((account) => account.id));
     const edges: SimilarityEdge[] = storedEdges
-      .filter(
-        (edge) =>
-          activeIds.has(edge.sourceAccountId) && activeIds.has(edge.targetAccountId),
-      )
+      .filter((edge) => activeIds.has(edge.sourceAccountId) && activeIds.has(edge.targetAccountId))
       .map((edge) => ({
         source: edge.sourceAccountId,
         target: edge.targetAccountId,
@@ -130,7 +128,9 @@ export class EcosystemGraphService {
       }
     }
 
-    return this.withWeights(buildGraph(features, edges, { source: 'stored' }));
+    // The map is as old as its oldest stored connection, not as this request.
+    const refreshedAt = new Date(Math.min(...storedEdges.map((e) => e.refreshedAt.getTime())));
+    return this.withWeights(buildGraph(features, edges, { source: 'stored', refreshedAt }));
   }
 
   async getAccount(tenantId: string, accountId: string) {
@@ -332,9 +332,12 @@ export class EcosystemGraphService {
     const edges = topKUnion(scoreAccounts(features), 3);
     const nameById = new Map(accounts.map((account) => [account.id, account.name]));
 
-    await prisma.$transaction([
-      prisma.accountSimilarityEdge.deleteMany({ where: { tenantId } }),
-      prisma.accountSimilarityEdge.createMany({
+    await prisma.$transaction(async (tx) => {
+      // Two rebuilds at once would each delete the old edges, then collide
+      // inserting the same new ones. The second waits and replaces the first.
+      await tx.$queryRaw`SELECT 1 FROM "tenants" WHERE "id" = ${tenantId} FOR UPDATE`;
+      await tx.accountSimilarityEdge.deleteMany({ where: { tenantId } });
+      await tx.accountSimilarityEdge.createMany({
         data: edges.flatMap((edge) => {
           if (!nameById.has(edge.source) || !nameById.has(edge.target)) return [];
           const [sourceAccountId, targetAccountId] =
@@ -350,8 +353,8 @@ export class EcosystemGraphService {
             },
           ];
         }),
-      }),
-    ]);
+      });
+    });
 
     await recordAuditEvent(tenantId, {
       actorId,

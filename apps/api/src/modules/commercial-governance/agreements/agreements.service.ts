@@ -15,7 +15,7 @@ import {
   type MembershipRole,
 } from '@revn/db';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
-import { rangesOverlap } from '../date-range';
+import { assertValidRange, rangesOverlap } from '../date-range';
 
 export interface CreateAgreementInput {
   partnershipId: string;
@@ -112,7 +112,11 @@ export class AgreementsService {
     return agreement;
   }
 
-  async create(tenantId: string, input: CreateAgreementInput, actingUserId: string): Promise<Agreement> {
+  async create(
+    tenantId: string,
+    input: CreateAgreementInput,
+    actingUserId: string,
+  ): Promise<Agreement> {
     const partnership = await prisma.partnership.findFirst({
       where: { id: input.partnershipId, tenantId },
       select: { id: true },
@@ -173,7 +177,8 @@ export class AgreementsService {
       }
       await recordAuditEvent(tenantId, {
         actorId: actingUserId,
-        action: status && status !== current.status ? 'agreement_status_changed' : 'agreement_updated',
+        action:
+          status && status !== current.status ? 'agreement_status_changed' : 'agreement_updated',
         objectType: 'Agreement',
         objectId: updated.id,
         before: current,
@@ -212,6 +217,10 @@ export class AgreementsService {
       }
     }
 
+    const effectiveFrom = new Date(input.effectiveFrom);
+    const effectiveTo = input.effectiveTo ? new Date(input.effectiveTo) : undefined;
+    assertValidRange(effectiveFrom, effectiveTo);
+
     const last = await prisma.agreementVersion.findFirst({
       where: { agreementId, tenantId },
       orderBy: { versionNumber: 'desc' },
@@ -224,8 +233,8 @@ export class AgreementsService {
         agreementId,
         initiativeId: input.initiativeId,
         terms: input.terms,
-        effectiveFrom: new Date(input.effectiveFrom),
-        effectiveTo: input.effectiveTo ? new Date(input.effectiveTo) : undefined,
+        effectiveFrom,
+        effectiveTo,
         versionNumber: (last?.versionNumber ?? 0) + 1,
         createdById: actingUserId,
         updatedById: actingUserId,
@@ -269,17 +278,34 @@ export class AgreementsService {
 
     // INV-002: an effective (approved) version cannot be edited — only a
     // still-draft version's content is mutable.
-    const editingContent = terms !== undefined || effectiveFrom !== undefined || effectiveTo !== undefined;
+    const editingContent =
+      terms !== undefined || effectiveFrom !== undefined || effectiveTo !== undefined;
     if (editingContent && current.approvalStatus === 'APPROVED') {
       throw new UnprocessableEntityException(
         'This version is already approved and immutable — create a new version instead.',
       );
     }
 
+    // An approval signs off the text as drafted. Accepting new text with it
+    // would let an approver rewrite the terms and freeze them unseen.
+    if (editingContent && isApproving) {
+      throw new UnprocessableEntityException(
+        'Approve this version as drafted, or edit it first — not both in one step.',
+      );
+    }
+    const candidateFrom = effectiveFrom ? new Date(effectiveFrom) : current.effectiveFrom;
+    const candidateTo =
+      effectiveTo !== undefined
+        ? effectiveTo
+          ? new Date(effectiveTo)
+          : null
+        : current.effectiveTo;
+    assertValidRange(candidateFrom, candidateTo);
+
     const effectiveData: Prisma.AgreementVersionUncheckedUpdateInput = {
       terms,
-      effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : undefined,
-      effectiveTo: effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : undefined,
+      effectiveFrom: effectiveFrom ? candidateFrom : undefined,
+      effectiveTo: effectiveTo !== undefined ? candidateTo : undefined,
       updatedById: actingUserId,
       version: { increment: 1 },
     };
@@ -295,33 +321,39 @@ export class AgreementsService {
         );
       }
 
-      const candidateFrom = effectiveFrom ? new Date(effectiveFrom) : current.effectiveFrom;
-      const candidateTo =
-        effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : current.effectiveTo;
-      const siblings = await prisma.agreementVersion.findMany({
-        where: { agreementId, tenantId, approvalStatus: 'APPROVED', id: { not: versionId } },
-      });
-      const conflict = siblings.find((s) =>
-        rangesOverlap(candidateFrom, candidateTo, s.effectiveFrom, s.effectiveTo),
-      );
-      if (conflict) {
-        throw new UnprocessableEntityException(
-          `This version's effective dates overlap with an already-approved version (v${conflict.versionNumber}).`,
-        );
-      }
-
       effectiveData.approvalStatus = 'APPROVED';
       effectiveData.approvedById = actingUserId;
       effectiveData.approvedAt = new Date();
 
       try {
-        const [updated] = await prisma.$transaction([
-          prisma.agreementVersion.update({ where: { id: versionId, tenantId, version }, data: effectiveData }),
-          prisma.agreement.update({
-            where: { id: agreementId, tenantId },
-            data: { status: nextStatusAfterApproval(agreement.status), updatedById: actingUserId },
-          }),
-        ]);
+        const updated = await prisma.$transaction(async (tx) => {
+          // Claiming the agreement at the version just read serializes
+          // approvals with each other and with status changes. Only then is
+          // the overlap check below reading a settled set of siblings.
+          await tx.agreement.update({
+            where: { id: agreementId, tenantId, version: agreement.version },
+            data: {
+              status: nextStatusAfterApproval(agreement.status),
+              updatedById: actingUserId,
+              version: { increment: 1 },
+            },
+          });
+          const siblings = await tx.agreementVersion.findMany({
+            where: { agreementId, tenantId, approvalStatus: 'APPROVED', id: { not: versionId } },
+          });
+          const conflict = siblings.find((s) =>
+            rangesOverlap(candidateFrom, candidateTo, s.effectiveFrom, s.effectiveTo),
+          );
+          if (conflict) {
+            throw new UnprocessableEntityException(
+              `This version's effective dates overlap with an already-approved version (v${conflict.versionNumber}).`,
+            );
+          }
+          return tx.agreementVersion.update({
+            where: { id: versionId, tenantId, version },
+            data: effectiveData,
+          });
+        });
         await recordAuditEvent(tenantId, {
           actorId: actingUserId,
           action: 'agreement_version_approved',
@@ -357,7 +389,9 @@ export class AgreementsService {
       return updated;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-        throw new ConflictException('This version was changed by someone else. Refresh and try again.');
+        throw new ConflictException(
+          'This version was changed by someone else. Refresh and try again.',
+        );
       }
       throw error;
     }

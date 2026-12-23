@@ -16,7 +16,14 @@ const agreementVersionFindMany = vi.fn();
 const agreementVersionCreate = vi.fn();
 const agreementVersionUpdate = vi.fn();
 const membershipFindFirst = vi.fn();
-const transaction = vi.fn();
+const txClient = {
+  agreement: { update: (...args: unknown[]) => agreementUpdate(...args) },
+  agreementVersion: {
+    findMany: (...args: unknown[]) => agreementVersionFindMany(...args),
+    update: (...args: unknown[]) => agreementVersionUpdate(...args),
+  },
+};
+const transaction = vi.fn((run: (tx: typeof txClient) => Promise<unknown>) => run(txClient));
 
 class FakePrismaClientKnownRequestError extends Error {
   code: string;
@@ -42,14 +49,13 @@ vi.mock('@revn/db', () => ({
       update: (...args: unknown[]) => agreementVersionUpdate(...args),
     },
     membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
-    $transaction: (...args: unknown[]) => transaction(...args),
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => transaction(run),
   },
   Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError },
 }));
 
-const { AgreementsService } = await import(
-  '../src/modules/commercial-governance/agreements/agreements.service'
-);
+const { AgreementsService } =
+  await import('../src/modules/commercial-governance/agreements/agreements.service');
 
 function agreement(overrides: Record<string, unknown> = {}) {
   return {
@@ -175,12 +181,7 @@ describe('AgreementsService.createVersion', () => {
     const service = new AgreementsService();
 
     await expect(
-      service.createVersion(
-        'tenant-1',
-        'agreement-1',
-        { effectiveFrom: '2026-01-01' },
-        'user-1',
-      ),
+      service.createVersion('tenant-1', 'agreement-1', { effectiveFrom: '2026-01-01' }, 'user-1'),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
     expect(agreementVersionCreate).not.toHaveBeenCalled();
   });
@@ -206,7 +207,12 @@ describe('AgreementsService.createVersion', () => {
     agreementVersionCreate.mockResolvedValue(agreementVersion({ versionNumber: 4 }));
     const service = new AgreementsService();
 
-    await service.createVersion('tenant-1', 'agreement-1', { effectiveFrom: '2026-01-01' }, 'user-1');
+    await service.createVersion(
+      'tenant-1',
+      'agreement-1',
+      { effectiveFrom: '2026-01-01' },
+      'user-1',
+    );
 
     expect(agreementVersionCreate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ versionNumber: 4 }) }),
@@ -216,12 +222,13 @@ describe('AgreementsService.createVersion', () => {
 
 describe('AgreementsService.updateVersion — RBAC, immutability and overlap', () => {
   beforeEach(() => {
+    agreementUpdate.mockReset();
     agreementVersionFindFirst.mockReset();
     agreementVersionFindMany.mockReset();
     agreementVersionUpdate.mockReset();
     membershipFindFirst.mockReset();
     agreementFindFirst.mockReset();
-    transaction.mockReset();
+    transaction.mockClear();
   });
 
   it('rejects a Manager trying to approve (only Owner/Admin/Reviewer may)', async () => {
@@ -299,7 +306,7 @@ describe('AgreementsService.updateVersion — RBAC, immutability and overlap', (
         'user-1',
       ),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
-    expect(transaction).not.toHaveBeenCalled();
+    expect(agreementVersionUpdate).not.toHaveBeenCalled();
   });
 
   it('approves a version and drives the parent agreement to EFFECTIVE atomically', async () => {
@@ -308,7 +315,7 @@ describe('AgreementsService.updateVersion — RBAC, immutability and overlap', (
     agreementFindFirst.mockResolvedValue(agreement({ status: 'IN_REVIEW' }));
     agreementVersionFindMany.mockResolvedValue([]);
     const approved = agreementVersion({ approvalStatus: 'APPROVED' });
-    transaction.mockResolvedValue([approved, agreement({ status: 'EFFECTIVE' })]);
+    agreementVersionUpdate.mockResolvedValue(approved);
     const service = new AgreementsService();
 
     const result = await service.updateVersion(
@@ -320,7 +327,11 @@ describe('AgreementsService.updateVersion — RBAC, immutability and overlap', (
     );
 
     expect(result).toEqual(approved);
-    expect(transaction).toHaveBeenCalled();
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(agreementUpdate).toHaveBeenCalledWith({
+      where: { id: 'agreement-1', tenantId: 'tenant-1', version: 1 },
+      data: { status: 'EFFECTIVE', updatedById: 'user-1', version: { increment: 1 } },
+    });
   });
 
   it('rejects approval while the agreement is TERMINATED', async () => {

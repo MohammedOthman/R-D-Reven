@@ -35,21 +35,37 @@ export class MembersService {
     data: { role?: MembershipRole; status?: MembershipStatus },
     actingUserId: string,
   ): Promise<Membership> {
-    const membership = await prisma.membership.findFirst({ where: { id: membershipId, tenantId } });
-    if (!membership) {
-      throw new NotFoundException('Member not found.');
-    }
+    const { membership, updated } = await prisma.$transaction(async (tx) => {
+      // One membership change per organization at a time. Without the lock two
+      // owners stepping down together each see the other as the one remaining.
+      await tx.$queryRaw`SELECT 1 FROM "tenants" WHERE "id" = ${tenantId} FOR UPDATE`;
 
-    const losesOwnership =
-      membership.role === 'OWNER' &&
-      membership.status === 'ACTIVE' &&
-      ((data.role && data.role !== 'OWNER') || (data.status && data.status !== 'ACTIVE'));
+      const membership = await tx.membership.findFirst({ where: { id: membershipId, tenantId } });
+      if (!membership) {
+        throw new NotFoundException('Member not found.');
+      }
 
-    if (losesOwnership && (await this.isLastActiveOwner(tenantId, membershipId))) {
-      throw new ConflictException('An organization must always have at least one active owner.');
-    }
+      const losesOwnership =
+        membership.role === 'OWNER' &&
+        membership.status === 'ACTIVE' &&
+        ((data.role && data.role !== 'OWNER') || (data.status && data.status !== 'ACTIVE'));
 
-    const updated = await prisma.membership.update({ where: { id: membershipId }, data });
+      if (losesOwnership) {
+        const otherActiveOwners = await tx.membership.count({
+          where: { tenantId, role: 'OWNER', status: 'ACTIVE', id: { not: membershipId } },
+        });
+        if (otherActiveOwners === 0) {
+          throw new ConflictException(
+            'An organization must always have at least one active owner.',
+          );
+        }
+      }
+
+      return {
+        membership,
+        updated: await tx.membership.update({ where: { id: membershipId }, data }),
+      };
+    });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
       action: 'membership_updated',
@@ -59,12 +75,5 @@ export class MembersService {
       after: updated,
     });
     return updated;
-  }
-
-  private async isLastActiveOwner(tenantId: string, membershipId: string): Promise<boolean> {
-    const otherActiveOwners = await prisma.membership.count({
-      where: { tenantId, role: 'OWNER', status: 'ACTIVE', id: { not: membershipId } },
-    });
-    return otherActiveOwners === 0;
   }
 }

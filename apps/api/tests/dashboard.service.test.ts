@@ -12,6 +12,7 @@ const actionFindMany = vi.fn();
 
 vi.mock('@revn/db', () => ({
   prisma: {
+    tenant: { findUniqueOrThrow: async () => ({ timezone: 'Asia/Riyadh' }) },
     partnership: {
       count: (...args: unknown[]) => partnershipCount(...args),
       findMany: (...args: unknown[]) => partnershipFindMany(...args),
@@ -34,7 +35,7 @@ vi.mock('@revn/db', () => ({
   },
 }));
 
-const { DashboardService } =
+const { DashboardService, startOfToday } =
   await import('../src/modules/intelligence/dashboard/dashboard.service');
 
 describe('DashboardService.get — S04 Command Center aggregation', () => {
@@ -115,5 +116,14 @@ describe('DashboardService.get — S04 Command Center aggregation', () => {
         orderBy: { nextReviewAt: 'asc' },
       }),
     );
+  });
+});
+
+describe('startOfToday', () => {
+  it("uses the organization's calendar day, not the server's", () => {
+    // 22:30 UTC on the 23rd is already the 24th in Riyadh and still the 23rd in New York.
+    const now = new Date('2026-12-23T22:30:00Z');
+    expect(startOfToday(now, 'Asia/Riyadh')).toEqual(new Date('2026-12-24T00:00:00Z'));
+    expect(startOfToday(now, 'America/New_York')).toEqual(new Date('2026-12-23T00:00:00Z'));
   });
 });

@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { prisma, type Evidence } from '@revn/db';
+import { Prisma, prisma, type Evidence } from '@revn/db';
 import { ALLOWED_EVIDENCE_MIME_TYPES } from '../evidence-outcomes.constants';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 
@@ -143,17 +144,20 @@ export class EvidenceService {
       throw new BadRequestException(`Unsupported file type: ${file.mimetype}`);
     }
 
+    if (file.buffer.byteLength === 0) {
+      throw new BadRequestException('This file is empty.');
+    }
+
     const checksum = createHash('sha256').update(file.buffer).digest('hex');
     const storageKey = `${evidenceId}-${Date.now()}`;
 
     // One transaction: the bytes and the pointer to them land together, so
     // an Evidence row never names a storageKey with no file behind it.
-    const [, updated] = await prisma.$transaction([
-      prisma.evidenceFile.create({
-        data: { storageKey, tenantId, content: new Uint8Array(file.buffer) },
-      }),
-      prisma.evidence.update({
-        where: { id: evidenceId, tenantId },
+    // The `storageKey: null` condition is what makes "only once" true when
+    // uploads race: one wins, the rest match nothing and store nothing.
+    const updated = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.evidence.updateMany({
+        where: { id: evidenceId, tenantId, storageKey: null },
         data: {
           storageKey,
           fileName: file.filename,
@@ -163,8 +167,17 @@ export class EvidenceService {
           updatedById: actingUserId,
           version: { increment: 1 },
         },
-      }),
-    ]);
+      });
+      if (count === 0) {
+        throw new ConflictException(
+          'Another file was attached to this evidence first. Refresh and try again.',
+        );
+      }
+      await tx.evidenceFile.create({
+        data: { storageKey, tenantId, content: new Uint8Array(file.buffer) },
+      });
+      return tx.evidence.findUniqueOrThrow({ where: { id: evidenceId } });
+    });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
       action: 'evidence_file_uploaded',
@@ -188,23 +201,31 @@ export class EvidenceService {
       where: { replacesEvidenceId: previous.id },
       select: { id: true },
     });
-    if (existingReplacement) {
-      throw new UnprocessableEntityException('This evidence has already been replaced.');
-    }
+    const alreadyReplaced = () =>
+      new UnprocessableEntityException('This evidence has already been replaced.');
+    if (existingReplacement) throw alreadyReplaced();
 
-    const replacement = await prisma.evidence.create({
-      data: {
-        tenantId,
-        contributionId: previous.contributionId,
-        outcomeId: previous.outcomeId,
-        source: input.source,
-        observedAt: new Date(input.observedAt),
-        classification: input.classification ?? previous.classification,
-        replacesEvidenceId: previous.id,
-        createdById: actingUserId,
-        updatedById: actingUserId,
-      },
-    });
+    const replacement = await prisma.evidence
+      .create({
+        data: {
+          tenantId,
+          contributionId: previous.contributionId,
+          outcomeId: previous.outcomeId,
+          source: input.source,
+          observedAt: new Date(input.observedAt),
+          classification: input.classification ?? previous.classification,
+          replacesEvidenceId: previous.id,
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+      })
+      .catch((error: unknown) => {
+        // Two replacements at once: the unique `replacesEvidenceId` decides.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          throw alreadyReplaced();
+        }
+        throw error;
+      });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
       action: 'evidence_replaced',

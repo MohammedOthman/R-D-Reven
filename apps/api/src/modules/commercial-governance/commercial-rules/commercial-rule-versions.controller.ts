@@ -1,4 +1,13 @@
-import { Body, Controller, HttpCode, HttpStatus, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CommercialRulesService } from './commercial-rules.service';
 import { CreateCommercialRuleVersionDto } from './dto/create-commercial-rule-version.dto';
@@ -12,6 +21,8 @@ import type { JwtPayload } from '../../identity-tenant/auth/jwt-payload.type';
 // Same union-then-narrow shape as AgreementVersionsController — the
 // service itself enforces which of drafting vs approving a given request
 // may actually do.
+// Drafting is a write: a reviewer approves versions but never authors one.
+const WRITE_ROLES = ['OWNER', 'ADMIN', 'MANAGER'] as const;
 const WRITE_OR_APPROVE_ROLES = ['OWNER', 'ADMIN', 'MANAGER', 'REVIEWER'] as const;
 
 @ApiTags('commercial-rules')
@@ -21,7 +32,7 @@ export class CommercialRuleVersionsController {
   constructor(private readonly commercialRulesService: CommercialRulesService) {}
 
   @Post()
-  @RequireRole(...WRITE_OR_APPROVE_ROLES)
+  @RequireRole(...WRITE_ROLES)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Draft a new commercial rule version (RULE-01).' })
   async create(

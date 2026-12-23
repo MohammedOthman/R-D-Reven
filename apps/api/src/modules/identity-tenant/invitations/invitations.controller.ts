@@ -15,6 +15,7 @@ import { InvitationsService } from './invitations.service';
 import { CreateInvitationDto } from './dto/create-invitation.dto';
 import { RoleGuard } from '../tenants/guards/role.guard';
 import { RequireRole } from '../tenants/decorators/require-role.decorator';
+import { PilotLockGuard } from '../auth/guards/pilot-lock.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.type';
 import type { Env } from '../../../common/config/env.validation';
@@ -45,6 +46,7 @@ export class InvitationsController {
   }
 
   @Post()
+  @UseGuards(PilotLockGuard)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Invite a new teammate by email — owner/admin only.' })
   async create(
@@ -63,6 +65,7 @@ export class InvitationsController {
   }
 
   @Delete(':invitationId')
+  @UseGuards(PilotLockGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Revoke a pending invitation — owner/admin only.' })
   async revoke(

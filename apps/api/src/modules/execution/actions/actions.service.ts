@@ -190,18 +190,25 @@ export class ActionsService {
     }
 
     try {
-      const updated = await prisma.action.update({
-        where: { id: actionId, tenantId, version },
-        data: {
-          ...data,
-          dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
-          status,
-          blockerReason:
-            status === 'BLOCKED' ? blockerReason : status ? null : (blockerReason ?? undefined),
-          completedAt: status === 'DONE' ? new Date() : undefined,
-          updatedById: actingUserId,
-          version: { increment: 1 },
-        },
+      const updated = await prisma.$transaction(async (tx) => {
+        // Takes turns with InitiativesService completing the parent: see the
+        // blocked-actions check there.
+        if (status && current.initiativeId) {
+          await tx.$queryRaw`SELECT 1 FROM "initiatives" WHERE "id" = ${current.initiativeId} FOR UPDATE`;
+        }
+        return tx.action.update({
+          where: { id: actionId, tenantId, version },
+          data: {
+            ...data,
+            dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
+            status,
+            blockerReason:
+              status === 'BLOCKED' ? blockerReason : status ? null : (blockerReason ?? undefined),
+            completedAt: status === 'DONE' ? new Date() : undefined,
+            updatedById: actingUserId,
+            version: { increment: 1 },
+          },
+        });
       });
       if (status && status !== current.status) {
         await recordAuditEvent(tenantId, {

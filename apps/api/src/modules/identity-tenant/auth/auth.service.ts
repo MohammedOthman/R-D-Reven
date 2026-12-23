@@ -14,6 +14,7 @@ import { recordAuditEvent } from '../../audit-operations/audit.service';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   PASSWORD_RESET_TTL_SECONDS,
+  REFRESH_ROTATION_GRACE_SECONDS,
   REFRESH_TOKEN_TTL_SECONDS,
 } from './auth.constants';
 import type { JwtPayload } from './jwt-payload.type';
@@ -69,27 +70,65 @@ export class AuthService {
     return { user, tokens };
   }
 
-  /** Rotates the refresh token — the presented one is revoked whether or not the rotation succeeds. */
+  /**
+   * Rotates the refresh token — the presented one is revoked whether or not
+   * the rotation succeeds. Exactly one caller can rotate a given token.
+   *
+   * Tabs share one cookie, so several can present the same token in the same
+   * instant. The ones that lose the race get their own token as long as the
+   * winner's is still live: see `wasJustRotated`.
+   */
   async refresh(rawRefreshToken: string): Promise<{ user: User; tokens: IssuedTokens }> {
     const tokenHash = hashToken(rawRefreshToken);
     const stored = await prisma.refreshToken.findUnique({ where: { tokenHash } });
 
-    if (!stored || stored.revokedAt || stored.expiresAt < new Date()) {
-      throw new UnauthorizedException('Session expired or invalid.');
-    }
+    const invalidSession = () => new UnauthorizedException('Session expired or invalid.');
 
-    await prisma.refreshToken.update({
-      where: { id: stored.id },
-      data: { revokedAt: new Date() },
-    });
+    if (!stored || stored.expiresAt < new Date()) {
+      throw invalidSession();
+    }
 
     const user = await this.usersService.findById(stored.userId);
-    if (!user || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Session expired or invalid.');
-    }
+    const rotatedAt = new Date();
+    const isActive = user?.status === 'ACTIVE';
+    const successor = isActive ? await this.buildTokens(user, rotatedAt) : null;
 
-    const tokens = await this.issueTokens(user);
-    return { user, tokens };
+    // The revocation and the successor land together, so a simultaneous
+    // caller that finds the token revoked can already see what replaced it.
+    const rotated = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.refreshToken.updateMany({
+        where: { id: stored.id, revokedAt: null },
+        data: { revokedAt: rotatedAt },
+      });
+      if (count === 1 && successor) {
+        await tx.refreshToken.create({ data: successor.record });
+      }
+      return count === 1;
+    });
+    if (!user || !successor) throw invalidSession();
+    if (rotated) return { user, tokens: successor.tokens };
+
+    if (!(await this.wasJustRotated(stored.id))) throw invalidSession();
+    return { user, tokens: await this.issueTokens(user) };
+  }
+
+  /**
+   * True when this token was rotated (not signed out, not revoked by a
+   * password reset) within the last few seconds and the session it became is
+   * still live. A rotation stamps the successor's `createdAt` with the old
+   * token's `revokedAt`, which is what links the two.
+   */
+  private async wasJustRotated(tokenId: string): Promise<boolean> {
+    const token = await prisma.refreshToken.findUnique({ where: { id: tokenId } });
+    if (!token?.revokedAt) return false;
+    if (Date.now() - token.revokedAt.getTime() > REFRESH_ROTATION_GRACE_SECONDS * 1000) {
+      return false;
+    }
+    const successor = await prisma.refreshToken.findFirst({
+      where: { userId: token.userId, createdAt: token.revokedAt, revokedAt: null },
+      select: { id: true },
+    });
+    return successor !== null;
   }
 
   async signOut(rawRefreshToken: string | undefined): Promise<void> {
@@ -128,19 +167,28 @@ export class AuthService {
 
     const passwordHash = await argon2.hash(newPassword);
 
-    await prisma.$transaction([
-      prisma.user.update({ where: { id: stored.userId }, data: { passwordHash } }),
-      prisma.passwordResetToken.update({
-        where: { id: stored.id },
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.passwordResetToken.updateMany({
+        where: { id: stored.id, usedAt: null },
         data: { usedAt: new Date() },
-      }),
+      });
+      if (count === 0) {
+        throw new UnauthorizedException('This reset link is invalid or has expired.');
+      }
+      // Earlier links stop working too: whoever holds an older email must not
+      // be able to take the account back.
+      await tx.passwordResetToken.updateMany({
+        where: { userId: stored.userId, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      await tx.user.update({ where: { id: stored.userId }, data: { passwordHash } });
       // Resetting a password revokes every existing session — a stolen
       // session shouldn't survive the owner regaining control of the account.
-      prisma.refreshToken.updateMany({
+      await tx.refreshToken.updateMany({
         where: { userId: stored.userId, revokedAt: null },
         data: { revokedAt: new Date() },
-      }),
-    ]);
+      });
+    });
   }
 
   /** For the accept-invite page to show "you've been invited to X as Y" before asking for a password. */
@@ -223,20 +271,27 @@ export class AuthService {
   }
 
   private async issueTokens(user: User): Promise<IssuedTokens> {
+    const { tokens, record } = await this.buildTokens(user, new Date());
+    await prisma.refreshToken.create({ data: record });
+    return tokens;
+  }
+
+  private async buildTokens(user: User, createdAt: Date) {
     const payload: JwtPayload = { sub: user.id, email: user.email };
     const accessToken = await this.jwtService.signAsync(payload, {
       expiresIn: ACCESS_TOKEN_TTL_SECONDS,
     });
 
     const rawRefreshToken = generateOpaqueToken();
-    await prisma.refreshToken.create({
-      data: {
+    const tokens: IssuedTokens = { accessToken, refreshToken: rawRefreshToken };
+    return {
+      tokens,
+      record: {
         userId: user.id,
         tokenHash: hashToken(rawRefreshToken),
-        expiresAt: new Date(Date.now() + REFRESH_TOKEN_TTL_SECONDS * 1000),
+        createdAt,
+        expiresAt: new Date(createdAt.getTime() + REFRESH_TOKEN_TTL_SECONDS * 1000),
       },
-    });
-
-    return { accessToken, refreshToken: rawRefreshToken };
+    };
   }
 }

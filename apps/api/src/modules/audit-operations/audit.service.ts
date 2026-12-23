@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Logger } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { Prisma, prisma, type AuditEvent, type MembershipRole } from '@revn/db';
 import { toCsv } from '../../common/csv';
 
@@ -79,6 +79,15 @@ export interface AuditScope {
 // is read as the same actor-filtered scope Manager's "Own scope" gets,
 // documented in docs/DECISIONS.md, rather than built as a bespoke join per
 // object type.
+/** A malformed `from`/`to` is the caller's mistake: name it, rather than let the query fail with a 500. */
+function parseFilterDate(value: string, field: string): Date {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    throw new BadRequestException(`"${field}" is not a valid date.`);
+  }
+  return date;
+}
+
 const FULL_READ_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'EXECUTIVE'];
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -102,8 +111,8 @@ function buildWhere(
   if (filters.correlationId) where.correlationId = filters.correlationId;
   if (filters.from || filters.to) {
     where.createdAt = {
-      ...(filters.from ? { gte: new Date(filters.from) } : {}),
-      ...(filters.to ? { lte: new Date(filters.to) } : {}),
+      ...(filters.from ? { gte: parseFilterDate(filters.from, 'from') } : {}),
+      ...(filters.to ? { lte: parseFilterDate(filters.to, 'to') } : {}),
     };
   }
 
@@ -124,10 +133,12 @@ export async function listAuditEvents(
 ): Promise<{ events: AuditEvent[]; nextCursor: string | null }> {
   const where = buildWhere(tenantId, filters, scope);
 
-  const limit = Math.min(filters.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
+  const limit = Math.min(Math.max(1, Math.trunc(filters.limit || DEFAULT_LIMIT)), MAX_LIMIT);
   const events = await prisma.auditEvent.findMany({
     where,
-    orderBy: { createdAt: 'desc' },
+    // `id` breaks ties: rows sharing a timestamp have no order of their own, so
+    // a page boundary between them could skip one.
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: limit + 1,
     ...(filters.cursor ? { cursor: { id: filters.cursor }, skip: 1 } : {}),
   });

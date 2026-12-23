@@ -179,7 +179,7 @@ describe('ReviewsService.update — stage transitions', () => {
     expect(partnershipUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'ship-1' },
-        data: { nextReviewAt: new Date('2026-04-01T00:00:00Z') },
+        data: { nextReviewAt: new Date('2026-04-01T00:00:00Z'), version: { increment: 1 } },
       }),
     );
   });

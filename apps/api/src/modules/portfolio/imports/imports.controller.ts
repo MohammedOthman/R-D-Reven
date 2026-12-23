@@ -21,6 +21,7 @@ import { UpdateImportRowDto } from './dto/update-row.dto';
 import { RoleGuard } from '../../identity-tenant/tenants/guards/role.guard';
 import { RequireRole } from '../../identity-tenant/tenants/decorators/require-role.decorator';
 import { CurrentUser } from '../../identity-tenant/auth/decorators/current-user.decorator';
+import { attachmentDisposition } from '../../../common/content-disposition';
 import type { JwtPayload } from '../../identity-tenant/auth/jwt-payload.type';
 
 // S03's own screen-actor line names "Admin" specifically (narrower than
@@ -139,7 +140,7 @@ export class ImportsController {
   ) {
     const { fileName, csv } = await this.importsService.rejectedCsv(tenantId, batchId);
     reply.header('Content-Type', 'text/csv; charset=utf-8');
-    reply.header('Content-Disposition', `attachment; filename="${fileName}"`);
+    reply.header('Content-Disposition', attachmentDisposition(fileName, 'rejected.csv'));
     return csv;
   }
 }
