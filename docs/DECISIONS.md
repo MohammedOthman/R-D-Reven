@@ -49,8 +49,8 @@ setup time rather than assumed. Two deliberate deviations from "latest":
   imported before the consuming app has loaded its own `.env`, and NestJS's
   `ConfigModule` only loads environment variables during app bootstrap, which
   happens _after_ every module's static imports have already resolved.
-- **`fastify` is pinned to the exact version `5.12.1` in `apps/api`
-  (Authentication feature), matching what `@nestjs/platform-fastify@12.0.1`
+- **`fastify` is pinned to the exact version `5.12.5` in `apps/api`
+  (Authentication feature), matching what `@nestjs/platform-fastify@12.0.4`
   pins internally.** `@fastify/cookie` (needed for the auth cookies) types
   its plugin registration against the caller's own `fastify` package; if
   pnpm resolves a different `fastify` version for our direct dependency than
@@ -393,9 +393,10 @@ UAT-01.
 - **Commit is idempotent via batch/row state, not a generic Idempotency-Key
   cache.** §8.1 lists `Idempotency-Key` as required for imports; T-003
   requires "second commit returns existing result; no duplicates." Since
-  `ImportBatch.status` flips to `COMMITTED` and every committed row records
-  its `committedPartnerId`, re-invoking commit on an already-committed
-  batch is a no-op that returns the same result by construction — see
+  `ImportBatch.status` flips to `COMMITTED`, re-invoking commit on an
+  already-committed batch returns the same result. That alone did not cover
+  two commits at once or a retry after a crash, which reported imported rows
+  as rejected; each row is now claimed in the transaction that writes it — see
   `ImportsService.commit`. A generic header-keyed response-replay cache
   would add real infrastructure to re-solve a problem the batch's own state
   already solves for this specific endpoint's actual risk (double
@@ -1037,8 +1038,10 @@ Guest=Contribute if granted`. Two things stand out against precedent:
   because there's only one query.
 - **CSV writing is hand-rolled, not a new dependency** — `csv-parse`
   (already a dependency) exists because CSV Import has to tolerate
-  arbitrary external files; every export here starts from data this
-  app already fully controls, so the two-rule escaper CSV Import's own
+  arbitrary external files; writing needs only quoting, a UTF-8 byte order
+  mark so Excel reads Arabic, and an apostrophe before cells a spreadsheet
+  would run as a formula (names come from users and imported files, so they
+  are not trusted). The escaper CSV Import's own
   `rejected.csv` download already used was extracted into a shared
   `apps/api/src/common/csv.ts` (`csvEscape`/`toCsv`) instead of
   duplicating it a fourth time. `imports.service.ts` now imports the

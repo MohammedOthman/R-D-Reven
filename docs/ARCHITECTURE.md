@@ -84,8 +84,23 @@ correlation_id, retryable }`, matching PRD §8.3/§8.4's illustrative payload.
   `exceptionFactory` (`src/common/validation-exception-factory.ts`), which
   maps class-validator's per-property errors to `{ field, code }` pairs.
 - **Health checks** (`src/health/`) — `/health` (liveness, no dependencies)
-  and `/health/ready` (readiness, checks Postgres via a raw `SELECT 1`). Both
-  are `@Public()` — see Authentication below.
+  and `/health/ready` (readiness: Postgres answers **and** every migration
+  this build ships with has finished, since `start.sh` migrates in the
+  background). Both are `@Public()` — see Authentication below.
+- **App setup** (`src/configure-app.ts`) — plugins, CORS, validation and the
+  error filter, shared by `main.ts` and the HTTP integration tests so both run
+  the same app.
+- **Cross-site requests** (`src/common/trusted-origin.ts`) — a state-changing
+  request whose `Origin` is neither `WEB_ORIGIN` nor the host it was sent to
+  gets a `403`. `SameSite=Lax` alone does not stop a form on a sibling
+  subdomain.
+- **People in request bodies** (`src/common/tenant-checks.ts`) — call
+  `assertActiveMembers` for every user id a body accepts. The foreign key only
+  proves the user exists in some organization.
+- **Tests** — `apps/api/tests/*.test.ts` mock Prisma.
+  `apps/api/tests/integration/` runs services and HTTP routes against a real,
+  migrated Postgres and is skipped unless `TEST_DATABASE_URL` is set. Anything
+  that depends on a transaction, a lock or a constraint belongs there.
 - **OpenAPI docs** — auto-generated at `/docs` from `@nestjs/swagger`
   decorators.
 
@@ -100,7 +115,10 @@ one.
   `JWT_ACCESS_SECRET`), **refresh is an opaque random token** (30 days,
   SHA-256-hashed before it touches the database — `RefreshToken` in
   `packages/db/prisma/schema.prisma`), **rotated on every use** (the presented
-  refresh token is revoked whether or not rotation succeeds). Both live in
+  refresh token is revoked whether or not rotation succeeds). Tabs share one
+  cookie and can present the same token at once, so for 10 seconds after a
+  rotation the old token still yields a session, provided its successor has
+  not been signed out or revoked. Both live in
   `httpOnly`, `SameSite=Lax` cookies (`auth.cookies.ts`) — never in
   `localStorage`, never returned in a JSON body.
 - **`JwtAuthGuard` is registered as `APP_GUARD`** in `identity-tenant.module.ts`
@@ -145,7 +163,8 @@ page load never goes through the browser's `fetch`:
   middleware writes back), and appends the new `Set-Cookie` headers to the
   response for the browser to store.
 - **Client-side calls** — `src/lib/api/client.ts`'s `apiFetch`. On a 401 from
-  anything outside `/auth/*`, it calls `/auth/refresh` once (the browser's own
+  anything outside `/auth/*`, it calls `/auth/refresh` once, shared by every
+  call that expired at the same moment (the browser's own
   cookie jar picks up the new cookies automatically via `credentials:
 'include'`) and retries the original request exactly once.
   `/auth/*` responses are excluded on purpose — a 401 from `/auth/sign-in` is
@@ -438,10 +457,15 @@ Partnership until it's explicitly committed.
   pair is written in its own `prisma.$transaction` (atomic for that one
   row); a row that fails at commit (e.g. a same-batch race) is recorded as
   `REJECT` with a reason rather than failing the whole batch. `UPDATE` rows
-  patch the matched existing Partner directly, no Partnership involved.
+  patch the matched existing Partner directly, no Partnership involved, and
+  write only what the file supplies: an unmapped column or an empty cell
+  leaves the partner's own value alone. Each update is audited.
 - **Idempotency (T-003) comes from the batch's own state**: `commit` checks
   `status === 'COMMITTED'` first and, if so, returns the existing result
   immediately — no reprocessing, no `Idempotency-Key` cache infrastructure.
+  Below that, each row is claimed (`committedAt`) in the same transaction that
+  writes its partner, so two commits at once, or a retry after a crash, apply
+  every row exactly once. Totals are counted from the rows.
   See `docs/DECISIONS.md`.
 - **A committed row starts its Partnership at Prospect — never Active.**
   Activation is the separate, already-built manual flow (the "Relationship"
@@ -851,10 +875,11 @@ before this section was written; see docs/DECISIONS.md).
   `agreements.service.ts`, `SUSPENDED → EFFECTIVE` the one added recovery
   move). **`EFFECTIVE` and `AMENDED` are not settable through the
   `Agreement`'s own `PATCH`** — `UpdateAgreementDto`'s `SETTABLE_STATUSES`
-  excludes them on purpose. They are exclusively the automatic side effect
-  of approving an `AgreementVersion`, applied via
-  `prisma.$transaction([...])` combining the version update and the
-  parent's status update atomically — a new pattern (one entity's
+  leaves out `AMENDED`, and accepts `EFFECTIVE` only to lift a suspension.
+  Otherwise they are the automatic side effect
+  of approving an `AgreementVersion`, applied in one transaction that first
+  claims the parent at the version just read, then checks for overlaps, so
+  simultaneous approvals and status changes cannot both succeed — a new pattern (one entity's
   action-side-effect drives a *different* entity's own state machine),
   though it rhymes with Review's own snapshot-capture and Partnership's
   `nextReviewAt` propagation.
@@ -876,7 +901,10 @@ before this section was written; see docs/DECISIONS.md).
 - **INV-002 immutability**: editing an `AgreementVersion`/
   `CommercialRuleVersion`'s content is blocked once `approvalStatus ===
   'APPROVED'` — "create a new version instead," the same preserve-don't-
-  overwrite discipline as Evidence's EVD-04 replacement chain.
+  overwrite discipline as Evidence's EVD-04 replacement chain. An approval
+  cannot carry content changes either: the approver signs off what was
+  drafted. A new definition drops earlier test results, and an approved
+  version cannot be re-tested.
 - **AGR-02/RULE-03's overlap-prevention invariant** ("overlapping effective
   versions blocked") is enforced at **approval time, not creation time** —
   a new shared helper, `rangesOverlap()` in

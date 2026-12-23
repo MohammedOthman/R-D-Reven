@@ -233,6 +233,14 @@ pnpm --filter @revn/web test       # just the web app
 pnpm --filter @revn/api test       # just the API
 ```
 
+The API's integration tests need a migrated, disposable Postgres and are
+skipped without one:
+
+```bash
+DATABASE_URL="postgresql://revn:revn@localhost:5432/revn_test" pnpm --filter @revn/db exec prisma migrate deploy
+TEST_DATABASE_URL="postgresql://revn:revn@localhost:5432/revn_test" pnpm --filter @revn/api test
+```
+
 Linting and type-checking follow the same pattern: `pnpm lint`,
 `pnpm typecheck`.
 

@@ -26,7 +26,8 @@ not identify individual people or establish real independent approvals.
 Switching roles keeps the current record open when the new role can view it;
 otherwise it returns to the overview. Roles control the available
 navigation and actions. Account administration and sign-out controls are
-hidden in the pilot. Returning to an account-management URL opens the pilot
+hidden in the pilot, and the API refuses changes to members, invitations and
+organization settings there. Returning to an account-management URL opens the pilot
 instead. A lost or expired session reopens the last selected persona; an API
 outage offers a retry page instead of asking for a password.
 
