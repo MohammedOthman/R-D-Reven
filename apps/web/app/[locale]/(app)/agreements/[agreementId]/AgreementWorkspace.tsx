@@ -256,7 +256,7 @@ export function AgreementWorkspace({
         </CardContent>
       </Card>
 
-      {canWrite && (
+      {canWrite && versionOpen && (
         <AddVersionDialog
           open={versionOpen}
           onOpenChange={setVersionOpen}
@@ -340,13 +340,7 @@ function AddVersionDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) reset();
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>
@@ -449,7 +443,7 @@ function EditVersionDialog({
         version: version.version,
         terms,
         effectiveFrom: new Date(effectiveFrom).toISOString(),
-        effectiveTo: effectiveTo ? new Date(effectiveTo).toISOString() : undefined,
+        effectiveTo: effectiveTo ? new Date(effectiveTo).toISOString() : null,
       });
       onOpenChange(false);
       onSaved();

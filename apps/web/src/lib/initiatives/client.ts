@@ -37,10 +37,10 @@ export function updateInitiative(
     stage?: InitiativeStage;
     lastTransitionReason?: string;
     objective?: string;
-    successMeasure?: Record<string, unknown>;
+    successMeasure?: Record<string, unknown> | null;
     visibility?: InitiativeVisibility;
-    health?: InitiativeHealth;
-    ownerId?: string;
+    health?: InitiativeHealth | null;
+    ownerId?: string | null;
     startDate?: string;
     targetDate?: string;
     completionDisposition?: InitiativeCompletionDisposition;

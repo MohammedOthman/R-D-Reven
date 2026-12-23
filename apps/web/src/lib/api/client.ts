@@ -71,7 +71,17 @@ export async function apiDownload(path: string): Promise<Blob> {
 }
 
 /** Pilot tabs can resume without a login form. The API returns 404 when pilot mode is disabled. */
-async function renewSession(): Promise<boolean> {
+let renewal: Promise<boolean> | null = null;
+
+/** Calls that fail together share one renewal: a refresh token can be spent only once. */
+function renewSession(): Promise<boolean> {
+  renewal ??= requestNewSession().finally(() => {
+    renewal = null;
+  });
+  return renewal;
+}
+
+async function requestNewSession(): Promise<boolean> {
   const refreshed = await rawFetch('/auth/refresh', { method: 'POST' });
   if (refreshed.ok) return true;
   const pilot = await rawFetch('/auth/pilot-session', { method: 'POST' });

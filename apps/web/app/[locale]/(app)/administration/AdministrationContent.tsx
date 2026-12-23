@@ -233,13 +233,15 @@ export function AdministrationContent({
         />
       </div>
 
-      <InviteDialog
-        open={inviteOpen}
-        onOpenChange={setInviteOpen}
-        tenantId={tenantId}
-        currentRole={currentRole}
-        onInvited={() => router.refresh()}
-      />
+      {inviteOpen && (
+        <InviteDialog
+          open={inviteOpen}
+          onOpenChange={setInviteOpen}
+          tenantId={tenantId}
+          currentRole={currentRole}
+          onInvited={() => router.refresh()}
+        />
+      )}
     </div>
   );
 }

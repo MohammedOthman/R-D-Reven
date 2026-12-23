@@ -40,7 +40,7 @@ export function updateAction(
     version: number;
     status?: ActionStatus;
     blockerReason?: string;
-    completionNote?: string;
+    completionNote?: string | null;
     title?: string;
     milestoneId?: string;
     assigneeUserId?: string;

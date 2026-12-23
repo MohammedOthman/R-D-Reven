@@ -43,7 +43,7 @@ const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
 // (Reviewer excluded, a real, different row from Partnership's).
 const EXPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER'];
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 const STAGE_TONE: Record<InitiativeStage, 'neutral' | 'accent' | 'positive' | 'caution' | 'alert'> =
   {
@@ -172,7 +172,7 @@ export function InitiativesContent({
         emptyDescription={t('emptyDescription')}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <CreateInitiativeDialog
           open={formOpen}
           onOpenChange={setFormOpen}
@@ -247,22 +247,7 @@ function CreateInitiativeDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setValues({
-            partnershipId: NONE,
-            objective: '',
-            ownerId: NONE,
-            startDate: '',
-            targetDate: '',
-          });
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>

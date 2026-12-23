@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { NextIntlClientProvider, hasLocale } from 'next-intl';
 import { setRequestLocale } from 'next-intl/server';
 import { notFound } from 'next/navigation';
-import { ToastProvider } from '@revn/ui';
+import { DirectionProvider, ToastProvider } from '@revn/ui';
 import { routing } from '@/src/i18n/routing';
 import { localeDirection, type Locale } from '@/src/i18n/config';
 import { fontVariablesForLocale } from '@/src/lib/fonts';
@@ -40,7 +40,9 @@ export default async function LocaleLayout({
     <html lang={locale} dir={direction} className={fontVariablesForLocale(locale)}>
       <body>
         <NextIntlClientProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <DirectionProvider dir={direction}>
+            <ToastProvider>{children}</ToastProvider>
+          </DirectionProvider>
         </NextIntlClientProvider>
       </body>
     </html>

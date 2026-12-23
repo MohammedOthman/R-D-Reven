@@ -610,7 +610,9 @@
     "forbidden": {
       "title": "Access required",
       "description": "Ask an owner, admin, executive, manager or reviewer of this organization if you need access to commercial rules."
-    }
+    },
+    "conditionValueError": "The value for \"{field}\" cannot be compared this way. Use a number for greater or less than.",
+    "conditionValueHint": "Numbers and true/false are recognized. Put a value in \"quotes\" to treat it as text."
   },
   "reviews": {
     "eyebrow": "Reven — Reviews",
@@ -797,7 +799,8 @@
     "downloadError": "Could not download this file. Try again.",
     "changeVerifierButton": "Change verifier",
     "changeVerifierDescription": "Choose another authorized person to review this submitted outcome.",
-    "noEligibleVerifier": "No independent verifier is available. Ask a workspace administrator to add or reactivate an owner, admin or reviewer."
+    "noEligibleVerifier": "No independent verifier is available. Ask a workspace administrator to add or reactivate an owner, admin or reviewer.",
+    "fileUploadError": "The evidence was saved, but the file was not. Choose a PDF, image, Office document, CSV or text file up to 25 MB, then try again."
   },
   "audit": {
     "eyebrow": "Reven — Audit",
@@ -830,7 +833,8 @@
       "title": "Access required",
       "description": "Ask an owner, admin, executive, manager or reviewer of this organization if you need access to the audit trail."
     },
-    "exportButton": "Export CSV"
+    "exportButton": "Export CSV",
+    "close": "Close"
   },
   "administration": {
     "eyebrow": "Reven — Administration",
@@ -1007,7 +1011,9 @@
       "noNeighboursDescription": "Add tools, focus areas, or sector codes so this company connects on the map.",
       "notFoundTitle": "Company not found",
       "notFoundDescription": "It may have been removed, or the link is no longer valid."
-    }
+    },
+    "headcountError": "Enter team size as a whole number.",
+    "duplicateDomainError": "A company with this website domain is already on the map."
   },
   "designSystem": {
     "eyebrow": "Internal · Reven",

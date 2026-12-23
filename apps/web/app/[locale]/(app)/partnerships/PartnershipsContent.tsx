@@ -53,7 +53,7 @@ const IMPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN'];
 // same "Portfolio read" role set the list route itself is gated to.
 const EXPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 const STAGE_TONE: Record<
   PartnershipStage,
@@ -93,7 +93,7 @@ function toFormValues(partner?: Partner): PartnerFormValues {
 
 function parseDomains(input: string): string[] {
   return input
-    .split(',')
+    .split(/[,،]/)
     .map((d) => d.trim())
     .filter(Boolean);
 }
@@ -313,8 +313,9 @@ export function PartnershipsContent({
         emptyDescription={t('emptyDescription')}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <PartnerFormDialog
+          key={editingPartner?.id ?? 'new'}
           open={formOpen}
           onOpenChange={setFormOpen}
           tenantId={tenantId}
@@ -369,7 +370,7 @@ function PartnerFormDialog({
           version: partner.version,
           legalName: values.legalName,
           displayName: values.displayName || values.legalName,
-          segment: values.segment || undefined,
+          segment: values.segment || null,
           domains,
         });
       } else {
@@ -394,13 +395,7 @@ function PartnerFormDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setValues(toFormValues(partner ?? undefined));
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>
@@ -510,14 +505,18 @@ function PartnershipDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const startPayload = () => ({
+    ownerId: values.ownerId === NONE ? null : values.ownerId,
+    sponsorId: values.sponsorId === NONE ? null : values.sponsorId,
+    motion: values.motion || null,
+    objective: values.objective || null,
+    cadence: values.cadence || null,
+    nextReviewAt: values.nextReviewAt ? new Date(values.nextReviewAt).toISOString() : null,
+  });
+  // null, not undefined: JSON drops undefined, and the API would keep the old value.
   const fieldsPayload = () => ({
-    ownerId: values.ownerId === NONE ? undefined : values.ownerId,
-    sponsorId: values.sponsorId === NONE ? undefined : values.sponsorId,
-    motion: values.motion || undefined,
-    objective: values.objective || undefined,
-    cadence: values.cadence || undefined,
-    health: values.health === NONE ? undefined : (values.health as PartnershipHealth),
-    nextReviewAt: values.nextReviewAt ? new Date(values.nextReviewAt).toISOString() : undefined,
+    ...startPayload(),
+    health: values.health === NONE ? null : (values.health as PartnershipHealth),
   });
 
   const errorMessage = (err: unknown, fallbackDuplicate: string) => {
@@ -534,7 +533,7 @@ function PartnershipDialog({
     setSubmitting(true);
     setError(null);
     try {
-      await createPartnership(tenantId, partner.id, fieldsPayload());
+      await createPartnership(tenantId, partner.id, startPayload());
       onOpenChange(false);
       onSaved();
     } catch (err) {
@@ -598,17 +597,7 @@ function PartnershipDialog({
   const nextStages = partnership ? VALID_PARTNERSHIP_TRANSITIONS[partnership.stage] : [];
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setValues(toRelationshipFormValues(partnership));
-          setPendingStage(null);
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')} className="max-w-lg">
         <form
           onSubmit={partnership ? handleSave : handleStart}

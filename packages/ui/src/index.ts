@@ -9,6 +9,7 @@ export * from './components/Select';
 export * from './components/DateInput';
 export * from './components/SearchInput';
 export * from './components/Dialog';
+export * from './components/DirectionProvider';
 export * from './components/Toast';
 export * from './components/StatusBadge';
 export * from './components/Card';

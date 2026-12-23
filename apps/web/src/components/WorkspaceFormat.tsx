@@ -34,6 +34,10 @@ export function formatWorkspaceDate(
   }
 }
 
+export function useWorkspaceTimezone(): string {
+  return useContext(TimezoneContext);
+}
+
 export function useWorkspaceDate() {
   const locale = useLocale();
   const timezone = useContext(TimezoneContext);

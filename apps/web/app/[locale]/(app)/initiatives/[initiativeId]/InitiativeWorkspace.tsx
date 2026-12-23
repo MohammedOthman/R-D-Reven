@@ -359,7 +359,7 @@ export function InitiativeWorkspace({
         </CardContent>
       </Card>
 
-      {canWrite && (
+      {canWrite && editOpen && (
         <EditInitiativeDialog
           open={editOpen}
           onOpenChange={setEditOpen}
@@ -370,7 +370,7 @@ export function InitiativeWorkspace({
         />
       )}
 
-      {canWrite && (
+      {canWrite && completeOpen && (
         <CompleteInitiativeDialog
           open={completeOpen}
           onOpenChange={setCompleteOpen}
@@ -381,7 +381,7 @@ export function InitiativeWorkspace({
         />
       )}
 
-      {canWrite && (
+      {canWrite && milestoneOpen && (
         <MilestoneDialog
           open={milestoneOpen}
           onOpenChange={setMilestoneOpen}
@@ -392,7 +392,7 @@ export function InitiativeWorkspace({
         />
       )}
 
-      {canWrite && (
+      {canWrite && actionOpen && (
         <AddActionDialog
           open={actionOpen}
           onOpenChange={setActionOpen}
@@ -453,12 +453,10 @@ function EditInitiativeDialog({
       await updateInitiative(tenantId, initiative.id, {
         version: initiative.version,
         objective,
-        ownerId: ownerId === NONE ? undefined : ownerId,
-        health: health === NONE ? undefined : (health as Initiative['health'] & string),
+        ownerId: ownerId === NONE ? null : ownerId,
+        health: health === NONE ? null : (health as Initiative['health'] & string),
         successMeasure:
-          smType || smTarget || smUnit
-            ? { type: smType, target: smTarget, unit: smUnit }
-            : undefined,
+          smType || smTarget || smUnit ? { type: smType, target: smTarget, unit: smUnit } : null,
       });
       onOpenChange(false);
       onSaved();

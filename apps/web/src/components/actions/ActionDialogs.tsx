@@ -258,7 +258,7 @@ export function UpdateActionDialog({
     try {
       await updateAction(tenantId, action.id, {
         version: action.version,
-        completionNote: completionNote || undefined,
+        completionNote: completionNote || null,
       });
       onOpenChange(false);
       onSaved();

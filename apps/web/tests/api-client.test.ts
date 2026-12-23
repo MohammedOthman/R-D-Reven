@@ -40,6 +40,21 @@ describe('apiFetch', () => {
     await expect(apiFetch('/tenants')).rejects.toMatchObject({ body: errorBody });
   });
 
+  it('renews the session once for several calls that expire together', async () => {
+    let renewed = false;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/auth/refresh')) {
+        await Promise.resolve();
+        renewed = true;
+        return jsonResponse(200, {});
+      }
+      return renewed ? jsonResponse(200, { ok: true }) : jsonResponse(401, { code: 'X' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await Promise.all(['/a', '/b', '/c'].map((path) => apiFetch(path)));
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/auth/refresh'))).toHaveLength(1);
+  });
+
   it('silently refreshes and retries once on a 401 from a protected-resource call', async () => {
     const fetchMock = vi
       .fn()

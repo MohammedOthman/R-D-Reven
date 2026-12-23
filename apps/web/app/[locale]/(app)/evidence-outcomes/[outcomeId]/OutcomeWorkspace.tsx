@@ -68,6 +68,9 @@ const STATUS_TONE: Record<OutcomeStatus, 'neutral' | 'accent' | 'positive' | 'ca
     SUPERSEDED: 'neutral',
   };
 
+// Mirrors ALLOWED_EVIDENCE_MIME_TYPES in the API, which is what enforces it.
+const EVIDENCE_FILE_TYPES = '.pdf,.png,.jpg,.jpeg,.docx,.xlsx,.csv,.txt';
+
 function errorMessage(err: unknown, fallback: string): string {
   if (
     err instanceof ApiError &&
@@ -291,7 +294,7 @@ export function OutcomeWorkspace({
         </CardContent>
       </Card>
 
-      {canSubmit && (
+      {canSubmit && submitOpen && (
         <SubmitDialog
           open={submitOpen}
           onOpenChange={setSubmitOpen}
@@ -301,7 +304,7 @@ export function OutcomeWorkspace({
           onSaved={() => router.refresh()}
         />
       )}
-      {canVerify && (
+      {canVerify && verifyOpen && (
         <VerifyDialog
           open={verifyOpen}
           onOpenChange={setVerifyOpen}
@@ -310,7 +313,7 @@ export function OutcomeWorkspace({
           onSaved={() => router.refresh()}
         />
       )}
-      {canVerify && (
+      {canVerify && rejectOpen && (
         <ReasonDialog
           open={rejectOpen}
           onOpenChange={setRejectOpen}
@@ -322,7 +325,7 @@ export function OutcomeWorkspace({
           onSaved={() => router.refresh()}
         />
       )}
-      {canVerify && (
+      {canVerify && requestMoreOpen && (
         <ReasonDialog
           open={requestMoreOpen}
           onOpenChange={setRequestMoreOpen}
@@ -334,7 +337,7 @@ export function OutcomeWorkspace({
           onSaved={() => router.refresh()}
         />
       )}
-      {canSubmit && outcome.status === 'DRAFT' && (
+      {canSubmit && outcome.status === 'DRAFT' && contributionOpen && (
         <AddContributionDialog
           open={contributionOpen}
           onOpenChange={setContributionOpen}
@@ -344,7 +347,7 @@ export function OutcomeWorkspace({
           onSaved={() => router.refresh()}
         />
       )}
-      {canSubmit && (
+      {canSubmit && evidenceOpen && (
         <AddEvidenceDialog
           open={evidenceOpen}
           onOpenChange={setEvidenceOpen}
@@ -784,33 +787,35 @@ function AddEvidenceDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const reset = () => {
-    setSource('');
-    setObservedAt('');
-    setClassification('INTERNAL');
-    setFile(null);
-  };
+  // The record and its file are two requests. Once the record exists, trying
+  // again must only send the file, or every retry adds another record.
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!source || !observedAt) return;
     setSubmitting(true);
     setError(null);
+    let evidenceId = savedId;
     try {
-      const { evidence } = await createEvidence(tenantId, {
-        outcomeId,
-        source,
-        observedAt: new Date(observedAt).toISOString(),
-        classification,
-      });
+      if (!evidenceId) {
+        const { evidence } = await createEvidence(tenantId, {
+          outcomeId,
+          source,
+          observedAt: new Date(observedAt).toISOString(),
+          classification,
+        });
+        evidenceId = evidence.id;
+        setSavedId(evidenceId);
+        onSaved();
+      }
       if (file) {
-        await uploadEvidenceFile(tenantId, evidence.id, file);
+        await uploadEvidenceFile(tenantId, evidenceId, file);
+        onSaved();
       }
       onOpenChange(false);
-      reset();
-      onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(evidenceId ? t('fileUploadError') : errorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -831,6 +836,7 @@ function AddEvidenceDialog({
             <Input
               id="evidence-source"
               required
+              disabled={!!savedId}
               value={source}
               onChange={(e) => setSource(e.target.value)}
             />
@@ -840,6 +846,7 @@ function AddEvidenceDialog({
             <Input
               id="evidence-file"
               type="file"
+              accept={EVIDENCE_FILE_TYPES}
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
           </FormField>
@@ -849,12 +856,14 @@ function AddEvidenceDialog({
               <DateInput
                 id="evidence-observed"
                 required
+                disabled={!!savedId}
                 value={observedAt}
                 onChange={(e) => setObservedAt(e.target.value)}
               />
             </FormField>
             <FormField id="evidence-classification" label={t('classificationLabel')}>
               <Select
+                disabled={!!savedId}
                 value={classification}
                 onValueChange={(value) => setClassification(value as EvidenceClassification)}
               >

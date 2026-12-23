@@ -31,6 +31,8 @@ import {
   useToast,
 } from '@revn/ui';
 import { Link, useRouter } from '@/src/i18n/navigation';
+import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { parseNumber } from '@/src/lib/format/parse-number';
 import { ApiError } from '@/src/lib/api/error';
 import {
   createAccount,
@@ -61,7 +63,7 @@ function splitList(value: string): string[] {
   return [
     ...new Set(
       value
-        .split(/[\n,]/)
+        .split(/[\n,،]/)
         .map((item) => item.trim())
         .filter(Boolean),
     ),
@@ -257,13 +259,7 @@ export function EcosystemContent({
     }
   };
 
-  const updatedAt = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
-        new Date(graph.provenance.refreshedAt),
-      ),
-    [locale, graph.provenance.refreshedAt],
-  );
+  const updatedAt = useWorkspaceDate()(graph.provenance.refreshedAt);
 
   const comparedSignals = useMemo(() => {
     if (!comparedNeighbour) return [];
@@ -724,7 +720,7 @@ export function EcosystemContent({
         </>
       )}
 
-      {canWrite && (
+      {canWrite && addOpen && (
         <AddAccountDialog
           open={addOpen}
           onOpenChange={setAddOpen}
@@ -776,13 +772,21 @@ function AddAccountDialog({
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!form.name.trim()) return;
+    const headcount = form.headcount.trim() ? parseNumber(form.headcount) : undefined;
+    if (
+      headcount === null ||
+      (headcount !== undefined && !(Number.isInteger(headcount) && headcount >= 0))
+    ) {
+      setError(t('headcountError'));
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
       const response = await createAccount(tenantId, {
         name: form.name.trim(),
         domain: form.domain.trim() || undefined,
-        headcount: form.headcount ? Number(form.headcount) : undefined,
+        headcount,
         hqCity: form.hqCity.trim() || undefined,
         hqCountry: form.hqCountry.trim() || undefined,
         parentName: form.parentName.trim() || undefined,
@@ -811,7 +815,8 @@ function AddAccountDialog({
       onAdded(response?.account?.id);
     } catch (caught) {
       if (caught instanceof ApiError && caught.body.code === 'CONFLICT') {
-        setError(t('conflictError'));
+        // Creating can only conflict on the domain: there is no version to be stale.
+        setError(t('duplicateDomainError'));
       } else {
         setError(t('genericError'));
       }
@@ -919,7 +924,11 @@ function AddAccountDialog({
               />
             </FormField>
           </div>
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          {error && (
+            <p role="alert" className="text-status-alert text-sm">
+              {error}
+            </p>
+          )}
           <DialogFooter className="mt-2 flex items-center justify-end gap-2">
             <DialogClose asChild>
               <Button type="button" variant="secondary">

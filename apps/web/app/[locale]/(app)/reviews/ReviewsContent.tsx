@@ -132,7 +132,7 @@ export function ReviewsContent({
         emptyDescription={t('emptyDescription')}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <CreateReviewDialog
           open={formOpen}
           onOpenChange={setFormOpen}
@@ -204,16 +204,7 @@ function CreateReviewDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setValues({ partnershipId: NONE, scheduledFor: '', period: '', ownerId: NONE });
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>

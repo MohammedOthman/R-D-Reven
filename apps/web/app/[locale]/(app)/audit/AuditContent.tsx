@@ -1,9 +1,8 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDate, useWorkspaceTimezone } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
-import type { FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { Download } from 'lucide-react';
 import {
@@ -27,6 +26,7 @@ import {
   DialogDescription,
 } from '@revn/ui';
 import { listAuditEvents, auditExportUrl } from '@/src/lib/audit/client';
+import { dayRange } from '@/src/lib/audit/day-range';
 import { ApiError } from '@/src/lib/api/error';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { MemberSummary } from '@/src/lib/members/types';
@@ -50,7 +50,11 @@ export function AuditContent({
 }) {
   const formatDate = useWorkspaceDate();
   const t = useTranslations('audit');
+  const timezone = useWorkspaceTimezone();
+  // What is typed in the form, and what the table on screen was searched with.
+  // Paging and exporting must follow the second, or they mix two searches.
   const [filters, setFilters] = useState<AuditEventFilters>(EMPTY_FILTERS);
+  const [applied, setApplied] = useState<AuditEventFilters>(EMPTY_FILTERS);
   const [events, setEvents] = useState(initialEvents);
   const [nextCursor, setNextCursor] = useState(initialNextCursor);
   const [loading, setLoading] = useState(false);
@@ -59,12 +63,13 @@ export function AuditContent({
 
   const memberName = (userId: string | null) => members.find((m) => m.id === userId)?.name ?? '—';
 
-  const runSearch = async (event?: FormEvent) => {
-    event?.preventDefault();
+  const search = async (draft: AuditEventFilters) => {
     setLoading(true);
     setError(null);
     try {
-      const result = await listAuditEvents(tenantId, filters);
+      const next = { ...draft, ...dayRange(draft, timezone) };
+      const result = await listAuditEvents(tenantId, next);
+      setApplied(next);
       setEvents(result.events);
       setNextCursor(result.nextCursor);
     } catch (err) {
@@ -79,7 +84,7 @@ export function AuditContent({
     setLoading(true);
     setError(null);
     try {
-      const result = await listAuditEvents(tenantId, { ...filters, cursor: nextCursor });
+      const result = await listAuditEvents(tenantId, { ...applied, cursor: nextCursor });
       setEvents((prev) => [...prev, ...result.events]);
       setNextCursor(result.nextCursor);
     } catch (err) {
@@ -91,6 +96,7 @@ export function AuditContent({
 
   const clearFilters = () => {
     setFilters(EMPTY_FILTERS);
+    void search(EMPTY_FILTERS);
   };
 
   const columns: DataTableColumn<AuditEvent>[] = [
@@ -128,7 +134,12 @@ export function AuditContent({
         <p className="text-muted-body text-sm">{t('scopedNotice')}</p>
       ) : null}
 
-      <form onSubmit={runSearch}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void search(filters);
+        }}
+      >
         <FilterBar
           filters={
             <>
@@ -201,7 +212,7 @@ export function AuditContent({
           actions={
             <>
               <a
-                href={auditExportUrl(tenantId, filters)}
+                href={auditExportUrl(tenantId, applied)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
@@ -240,7 +251,7 @@ export function AuditContent({
       )}
 
       <Dialog open={!!selected} onOpenChange={(open) => !open && setSelected(null)}>
-        <DialogContent>
+        <DialogContent closeLabel={t('close')}>
           {selected && (
             <div className="flex flex-col gap-4">
               <DialogHeader>

@@ -50,7 +50,7 @@ import {
 } from '@/src/lib/imports/types';
 
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 type Step = 'upload' | 'mapping' | 'preview' | 'results';
 

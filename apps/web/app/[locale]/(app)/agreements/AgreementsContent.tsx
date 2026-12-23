@@ -137,7 +137,7 @@ export function AgreementsContent({
         emptyDescription={t('emptyDescription')}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <CreateAgreementDialog
           open={formOpen}
           onOpenChange={setFormOpen}
@@ -193,17 +193,7 @@ function CreateAgreementDialog({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setPartnershipId(NONE);
-          setSourceRef('');
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>

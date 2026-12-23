@@ -261,11 +261,22 @@ export function ReviewWorkspace({
             review.decisions.map((d) => (
               <div
                 key={d.id}
-                className="flex items-center justify-between rounded-md border border-[var(--border-default)] px-3 py-2"
+                className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-[var(--border-default)] px-3 py-2"
               >
-                <div className="min-w-0">
-                  <p className="text-ink truncate text-sm font-medium">{d.rationale}</p>
-                  <p className="text-muted-body truncate text-xs">
+                {/* Never truncated: whoever approves this has to be able to read all of it. */}
+                <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1 break-words whitespace-pre-wrap">
+                  <p className="text-ink text-sm font-medium">{d.rationale}</p>
+                  {d.alternatives && (
+                    <p className="text-muted-body text-xs">
+                      {t('alternativesLabel')}: {d.alternatives}
+                    </p>
+                  )}
+                  {d.impact && (
+                    <p className="text-muted-body text-xs">
+                      {t('impactLabel')}: {d.impact}
+                    </p>
+                  )}
+                  <p className="text-muted-body text-xs">
                     {d.type || t('untypedDecision')} · {memberName(d.deciderId)} ·{' '}
                     {formatDate(d.effectiveDate)}
                   </p>
@@ -351,7 +362,7 @@ export function ReviewWorkspace({
         </CardContent>
       </Card>
 
-      {canWrite && (
+      {canWrite && completeOpen && (
         <CompleteReviewDialog
           open={completeOpen}
           onOpenChange={setCompleteOpen}
@@ -363,7 +374,7 @@ export function ReviewWorkspace({
         />
       )}
 
-      {canWrite && (
+      {canWrite && decisionOpen && (
         <AddDecisionDialog
           open={decisionOpen}
           onOpenChange={setDecisionOpen}
@@ -374,7 +385,7 @@ export function ReviewWorkspace({
         />
       )}
 
-      {canWrite && (
+      {canWrite && actionOpen && (
         <AddActionDialog
           open={actionOpen}
           onOpenChange={setActionOpen}

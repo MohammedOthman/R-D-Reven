@@ -1,7 +1,12 @@
 'use client';
 
 import { apiFetch } from '../api/client';
-import type { CommercialRule, CommercialRuleType, CommercialRuleVersion, RuleDefinition } from './types';
+import type {
+  CommercialRule,
+  CommercialRuleType,
+  CommercialRuleVersion,
+  RuleDefinition,
+} from './types';
 
 export function createCommercialRule(
   tenantId: string,
@@ -18,16 +23,24 @@ export function updateCommercialRule(
   ruleId: string,
   input: { version: number; name?: string },
 ) {
-  return apiFetch<{ commercialRule: CommercialRule }>(`/tenants/${tenantId}/commercial-rules/${ruleId}`, {
-    method: 'PATCH',
-    body: input,
-  });
+  return apiFetch<{ commercialRule: CommercialRule }>(
+    `/tenants/${tenantId}/commercial-rules/${ruleId}`,
+    {
+      method: 'PATCH',
+      body: input,
+    },
+  );
 }
 
 export function createCommercialRuleVersion(
   tenantId: string,
   ruleId: string,
-  input: { definition: RuleDefinition; precedence?: number; effectiveFrom: string; effectiveTo?: string },
+  input: {
+    definition: RuleDefinition;
+    precedence?: number;
+    effectiveFrom: string;
+    effectiveTo?: string;
+  },
 ) {
   return apiFetch<{ commercialRuleVersion: CommercialRuleVersion }>(
     `/tenants/${tenantId}/commercial-rules/${ruleId}/versions`,
@@ -45,7 +58,7 @@ export function updateCommercialRuleVersion(
     definition?: RuleDefinition;
     precedence?: number;
     effectiveFrom?: string;
-    effectiveTo?: string;
+    effectiveTo?: string | null;
   },
 ) {
   return apiFetch<{ commercialRuleVersion: CommercialRuleVersion }>(

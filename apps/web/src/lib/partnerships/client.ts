@@ -7,11 +7,12 @@ export function createPartnership(
   tenantId: string,
   partnerId: string,
   input: {
-    ownerId?: string;
-    sponsorId?: string;
-    motion?: string;
-    objective?: string;
-    cadence?: string;
+    ownerId?: string | null;
+    sponsorId?: string | null;
+    motion?: string | null;
+    objective?: string | null;
+    cadence?: string | null;
+    nextReviewAt?: string | null;
   },
 ) {
   return apiFetch<{ partnership: Partnership }>(
@@ -27,13 +28,13 @@ export function updatePartnership(
     version: number;
     stage?: PartnershipStage;
     transitionReason?: string;
-    ownerId?: string;
-    sponsorId?: string;
-    motion?: string;
-    objective?: string;
-    cadence?: string;
-    health?: PartnershipHealth;
-    nextReviewAt?: string;
+    ownerId?: string | null;
+    sponsorId?: string | null;
+    motion?: string | null;
+    objective?: string | null;
+    cadence?: string | null;
+    health?: PartnershipHealth | null;
+    nextReviewAt?: string | null;
   },
 ) {
   return apiFetch<{ partnership: Partnership }>(

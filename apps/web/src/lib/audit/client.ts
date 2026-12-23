@@ -3,7 +3,7 @@
 import { apiFetch } from '../api/client';
 import type { AuditEvent, AuditEventFilters } from './types';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 function filterQuery(filters: AuditEventFilters): string {
   const params = new URLSearchParams();

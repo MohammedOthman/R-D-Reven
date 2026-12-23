@@ -39,6 +39,10 @@ import {
   testCommercialRuleVersion,
   updateCommercialRuleVersion,
 } from '@/src/lib/commercial-rules/client';
+import {
+  conditionValueToInput,
+  parseConditionValue,
+} from '@/src/lib/commercial-rules/condition-value';
 import { ApiError } from '@/src/lib/api/error';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import {
@@ -63,26 +67,6 @@ function errorMessage(err: unknown, fallback: string): string {
     return err.body.message;
   }
   return fallback;
-}
-
-/** "gt 100" stays numeric, "in a,b,c" becomes an array — everything else stays a string, matching what the operator actually compares against. */
-function parseConditionValue(operator: RuleOperator, raw: string): unknown {
-  if (operator === 'in') {
-    return raw.split(',').map((part) => {
-      const trimmed = part.trim();
-      const asNumber = Number(trimmed);
-      return trimmed !== '' && Number.isFinite(asNumber) ? asNumber : trimmed;
-    });
-  }
-  if (operator === 'gt' || operator === 'gte' || operator === 'lt' || operator === 'lte') {
-    return Number(raw);
-  }
-  return raw;
-}
-
-function conditionValueToInput(value: unknown): string {
-  if (Array.isArray(value)) return value.join(', ');
-  return String(value ?? '');
 }
 
 export function CommercialRuleWorkspace({
@@ -187,7 +171,7 @@ export function CommercialRuleWorkspace({
                       label={t(`approvalStatus.${v.approvalStatus}`)}
                       tone={v.approvalStatus === 'APPROVED' ? 'positive' : 'neutral'}
                     />
-                    {canWrite && (
+                    {canWrite && v.approvalStatus === 'DRAFT' && (
                       <Button variant="ghost" size="sm" onClick={() => setTestingVersion(v)}>
                         {t('testButton')}
                       </Button>
@@ -294,9 +278,7 @@ export function CommercialRuleWorkspace({
               definition: values.definition,
               precedence: values.precedence,
               effectiveFrom: new Date(values.effectiveFrom).toISOString(),
-              effectiveTo: values.effectiveTo
-                ? new Date(values.effectiveTo).toISOString()
-                : undefined,
+              effectiveTo: values.effectiveTo ? new Date(values.effectiveTo).toISOString() : null,
             })
           }
           onSaved={() => {
@@ -334,7 +316,7 @@ function RuleDefinitionSummary({ definition }: { definition: RuleDefinition }) {
       </p>
       <p className="text-ink">
         {definition.conditions
-          .map((c) => `${c.field} ${c.operator} ${conditionValueToInput(c.value)}`)
+          .map((c) => `${c.field} ${c.operator} ${conditionValueToInput(c.operator, c.value)}`)
           .join(` ${definition.combinator} `)}
       </p>
     </div>
@@ -384,7 +366,7 @@ function VersionDialog({
     initialDefinition.conditions.map((c) => ({
       field: c.field,
       operator: c.operator,
-      value: conditionValueToInput(c.value),
+      value: conditionValueToInput(c.operator, c.value),
     })),
   );
   const [submitting, setSubmitting] = useState(false);
@@ -402,17 +384,20 @@ function VersionDialog({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!canSubmit) return;
+    const parsed = conditions.map<RuleCondition>((c) => ({
+      field: c.field.trim(),
+      operator: c.operator,
+      value: parseConditionValue(c.operator, c.value),
+    }));
+    const unusable = parsed.find((c) => c.value === undefined);
+    if (unusable) {
+      setError(t('conditionValueError', { field: unusable.field }));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
-      const definition: RuleDefinition = {
-        combinator,
-        conditions: conditions.map<RuleCondition>((c) => ({
-          field: c.field.trim(),
-          operator: c.operator,
-          value: parseConditionValue(c.operator, c.value),
-        })),
-      };
+      const definition: RuleDefinition = { combinator, conditions: parsed };
       await onSubmit({ precedence, effectiveFrom, effectiveTo, definition });
       onSaved();
     } catch (err) {
@@ -541,6 +526,7 @@ function VersionDialog({
               <Plus className="size-4" aria-hidden="true" />
               {t('addConditionButton')}
             </Button>
+            <p className="text-muted-body text-xs">{t('conditionValueHint')}</p>
           </div>
 
           <DialogFooter>
