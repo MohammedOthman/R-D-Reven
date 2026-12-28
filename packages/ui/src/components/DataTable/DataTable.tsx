@@ -1,6 +1,9 @@
-import type { ReactNode } from 'react';
+'use client';
+
+import { useState, type ReactNode } from 'react';
 import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { Button } from '../Button';
 import { TableSkeleton } from '../LoadingState';
 import { EmptyState } from '../EmptyState';
 import { ErrorState } from '../ErrorState';
@@ -28,6 +31,9 @@ export interface DataTableProps<T> {
   sortDirection?: 'asc' | 'desc';
   onSortChange?: (key: string) => void;
   className?: string;
+  /** Rows shown at first, and added each time. All of them when omitted. */
+  pageSize?: number;
+  showMoreLabel?: (remaining: number) => string;
 }
 
 const alignClass: Record<NonNullable<DataTableColumn<unknown>['align']>, string> = {
@@ -50,7 +56,12 @@ export function DataTable<T>({
   sortDirection,
   onSortChange,
   className,
+  pageSize,
+  showMoreLabel = (remaining) => `Show more (${remaining} left)`,
 }: DataTableProps<T>) {
+  const [visible, setVisible] = useState(pageSize ?? Infinity);
+  const remaining = Math.max(0, data.length - visible);
+
   if (errorMessage) {
     return <ErrorState description={errorMessage} />;
   }
@@ -128,7 +139,7 @@ export function DataTable<T>({
               </td>
             </tr>
           ) : (
-            data.map((row) => (
+            data.slice(0, visible).map((row) => (
               <tr
                 key={getRowId(row)}
                 onClick={
@@ -176,6 +187,17 @@ export function DataTable<T>({
           )}
         </tbody>
       </table>
+      {!isLoading && remaining > 0 && (
+        <div className="flex justify-center border-t border-[var(--border-subtle)] p-3">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setVisible((shown) => shown + (pageSize ?? remaining))}
+          >
+            {showMoreLabel(remaining)}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

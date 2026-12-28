@@ -48,6 +48,23 @@ describe('workspace interactions', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('shows long tables a page at a time', () => {
+    render(
+      <DataTable
+        columns={[{ key: 'name', header: 'Name' }]}
+        data={Array.from({ length: 5 }, (_, i) => ({ id: String(i), name: `Row ${i}` }))}
+        getRowId={(row) => row.id}
+        pageSize={2}
+      />,
+    );
+    expect(screen.queryByText('Row 2')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more (3 left)' }));
+    expect(screen.getByText('Row 3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more (1 left)' }));
+    expect(screen.getByText('Row 4')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /show more/i })).toBeNull();
+  });
+
   it('announces sorting on the column header', () => {
     render(
       <DataTable

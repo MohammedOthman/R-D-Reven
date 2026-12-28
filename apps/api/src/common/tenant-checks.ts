@@ -1,5 +1,6 @@
 import { UnprocessableEntityException } from '@nestjs/common';
 import { prisma } from '@revn/db';
+import { withReason } from './reason';
 
 /**
  * Every user id that arrives in a request body must belong to an active
@@ -18,7 +19,10 @@ export async function assertActiveMembers(
   });
   if (found !== ids.length) {
     throw new UnprocessableEntityException(
-      'Everyone assigned here must be an active member of this organization.',
+      withReason(
+        'common.inactiveMember',
+        'Everyone assigned here must be an active member of this organization.',
+      ),
     );
   }
 }

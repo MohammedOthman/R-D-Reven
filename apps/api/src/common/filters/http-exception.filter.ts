@@ -1,6 +1,7 @@
 import { Catch, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { ReasonParams } from '../reason';
 import { CORRELATION_ID_HEADER, readCorrelationId } from '../correlation-id';
 
 interface FieldError {
@@ -11,6 +12,9 @@ interface FieldError {
 interface ErrorResponseBody {
   code: string;
   message: string;
+  /** Stable id for this exact failure, for translation. See common/reason.ts. */
+  reason?: string;
+  params?: ReasonParams;
   field_errors?: FieldError[];
   correlation_id: string;
   retryable: boolean;
@@ -33,6 +37,10 @@ const CODE_BY_STATUS: Partial<Record<number, string>> = {
   [HttpStatus.NOT_FOUND]: 'NOT_FOUND',
   [HttpStatus.CONFLICT]: 'CONFLICT',
   [HttpStatus.PAYLOAD_TOO_LARGE]: 'PAYLOAD_TOO_LARGE',
+  [HttpStatus.UNSUPPORTED_MEDIA_TYPE]: 'UNSUPPORTED_MEDIA_TYPE',
+  [HttpStatus.UNPROCESSABLE_ENTITY]: 'UNPROCESSABLE_ENTITY',
+  [HttpStatus.TOO_MANY_REQUESTS]: 'TOO_MANY_REQUESTS',
+  [HttpStatus.SERVICE_UNAVAILABLE]: 'SERVICE_UNAVAILABLE',
 };
 
 /**
@@ -61,6 +69,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       retryable: RETRYABLE_STATUSES.has(status),
     };
 
+    Object.assign(body, reasonFor(exception, status));
     const fieldErrors = fieldErrorsFor(exception);
     if (fieldErrors) {
       body.field_errors = fieldErrors;
@@ -119,6 +128,20 @@ function messageFor(exception: unknown, status: number): string {
   if (status === HttpStatus.INTERNAL_SERVER_ERROR) return 'An unexpected error occurred.';
   if (status === HttpStatus.PAYLOAD_TOO_LARGE) return 'This file is larger than the upload limit.';
   return 'Request failed.';
+}
+
+function reasonFor(
+  exception: unknown,
+  status: number,
+): Pick<ErrorResponseBody, 'reason' | 'params'> {
+  if (exception instanceof HttpException) {
+    const responseBody = exception.getResponse();
+    if (typeof responseBody === 'object' && 'reason' in responseBody) {
+      const { reason, params } = responseBody as { reason: string; params?: ReasonParams };
+      return { reason, ...(params ? { params } : {}) };
+    }
+  }
+  return status === HttpStatus.PAYLOAD_TOO_LARGE ? { reason: 'common.fileTooLarge' } : {};
 }
 
 // Populated when the global ValidationPipe's `exceptionFactory` (main.ts)

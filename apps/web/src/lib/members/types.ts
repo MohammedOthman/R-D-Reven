@@ -18,10 +18,17 @@ export interface Invitation {
   createdAt: string;
 }
 
-/** Active directory entries for owner/sponsor/verifier pickers, with a read-only role. */
+/**
+ * Everyone who is or was in the organization. Records keep naming people after
+ * they leave, so this includes them; offer only `activeMembers` in a picker.
+ */
 export interface MemberSummary {
   id: string;
   name: string;
   email: string;
   role: MembershipRole;
+  status: MembershipStatus;
 }
+
+export const activeMembers = (members: MemberSummary[]) =>
+  members.filter((member) => member.status === 'ACTIVE');

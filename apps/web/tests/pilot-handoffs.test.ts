@@ -41,6 +41,7 @@ describe('independent outcome verifier options', () => {
     name: role,
     email: `${role.toLowerCase()}@test.example`,
     role,
+    status: 'ACTIVE' as const,
   }));
   it('offers only eligible members and excludes the creator regardless of role', () => {
     expect(outcomeVerifiers(members, 'OWNER').map((m) => m.role)).toEqual(['ADMIN', 'REVIEWER']);
