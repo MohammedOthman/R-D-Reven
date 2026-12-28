@@ -4,16 +4,23 @@ import { NotFoundException, UnprocessableEntityException } from '@nestjs/common'
 const partnershipFindFirst = vi.fn();
 const initiativeFindFirst = vi.fn();
 const actionFindFirst = vi.fn();
-const outcomeFindFirst = vi.fn();
+/** The locked outcome row, or nothing when it does not exist. */
+const lockOutcome = vi.fn();
+const outcomeUpdate = vi.fn();
 const contributionCreate = vi.fn();
+
+const txClient = {
+  $queryRaw: (...args: unknown[]) => lockOutcome(...args),
+  outcome: { update: (...args: unknown[]) => outcomeUpdate(...args) },
+  contribution: { create: (...args: unknown[]) => contributionCreate(...args) },
+};
 
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     partnership: { findFirst: (...args: unknown[]) => partnershipFindFirst(...args) },
     initiative: { findFirst: (...args: unknown[]) => initiativeFindFirst(...args) },
     action: { findFirst: (...args: unknown[]) => actionFindFirst(...args) },
-    outcome: { findFirst: (...args: unknown[]) => outcomeFindFirst(...args) },
-    contribution: { create: (...args: unknown[]) => contributionCreate(...args) },
   },
   Prisma: { PrismaClientKnownRequestError: class extends Error {} },
 }));
@@ -26,7 +33,8 @@ describe('ContributionsService.create — EVD-01', () => {
     partnershipFindFirst.mockReset();
     initiativeFindFirst.mockReset();
     actionFindFirst.mockReset();
-    outcomeFindFirst.mockReset();
+    lockOutcome.mockReset();
+    outcomeUpdate.mockReset();
     contributionCreate.mockReset();
   });
 
@@ -44,7 +52,7 @@ describe('ContributionsService.create — EVD-01', () => {
   });
 
   it('rejects when the linked outcome does not exist', async () => {
-    outcomeFindFirst.mockResolvedValue(null);
+    lockOutcome.mockResolvedValue([]);
     const service = new ContributionsService();
 
     await expect(
@@ -63,7 +71,7 @@ describe('ContributionsService.create — EVD-01', () => {
   });
 
   it('creates a contribution linked to an outcome, defaulting actor to the acting user', async () => {
-    outcomeFindFirst.mockResolvedValue({ id: 'outcome-1' });
+    lockOutcome.mockResolvedValue([{ status: 'DRAFT', contentEditorIds: [] }]);
     contributionCreate.mockResolvedValue({ id: 'contribution-1' });
     const service = new ContributionsService();
 

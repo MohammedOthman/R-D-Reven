@@ -7,7 +7,9 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma, prisma, type Evidence } from '@revn/db';
+import { withReason } from '../../../common/reason';
 import { ALLOWED_EVIDENCE_MIME_TYPES } from '../evidence-outcomes.constants';
+import { touchOutcomesForProof } from '../outcome-proof';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 
 export interface CreateEvidenceInput {
@@ -32,24 +34,23 @@ export interface UploadedFile {
 
 @Injectable()
 export class EvidenceService {
-  private async assertLinksExist(
+  /** Every outcome this evidence supports: directly, or through its contribution. */
+  private async supportedOutcomes(
     tenantId: string,
-    { contributionId, outcomeId }: { contributionId?: string; outcomeId?: string },
-  ): Promise<void> {
-    if (contributionId) {
-      const contribution = await prisma.contribution.findFirst({
-        where: { id: contributionId, tenantId },
-        select: { id: true },
-      });
-      if (!contribution) throw new NotFoundException('Contribution not found.');
+    { contributionId, outcomeId }: { contributionId?: string | null; outcomeId?: string | null },
+  ): Promise<(string | null | undefined)[]> {
+    if (!contributionId) return [outcomeId];
+    // Read without a lock: a contribution never moves to another outcome.
+    const contribution = await prisma.contribution.findFirst({
+      where: { id: contributionId, tenantId },
+      select: { outcomeId: true },
+    });
+    if (!contribution) {
+      throw new NotFoundException(
+        withReason('evidence.contributionNotFound', 'Contribution not found.'),
+      );
     }
-    if (outcomeId) {
-      const outcome = await prisma.outcome.findFirst({
-        where: { id: outcomeId, tenantId },
-        select: { id: true },
-      });
-      if (!outcome) throw new NotFoundException('Outcome not found.');
-    }
+    return [outcomeId, contribution.outcomeId];
   }
 
   list(
@@ -58,25 +59,33 @@ export class EvidenceService {
   ): Promise<Evidence[]> {
     return prisma.evidence.findMany({
       where: { tenantId, ...filters },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 
   async get(tenantId: string, evidenceId: string): Promise<Evidence> {
     const evidence = await prisma.evidence.findFirst({ where: { id: evidenceId, tenantId } });
     if (!evidence) {
-      throw new NotFoundException('Evidence not found.');
+      throw new NotFoundException(withReason('evidence.evidenceNotFound', 'Evidence not found.'));
     }
     return evidence;
   }
 
   async getFile(tenantId: string, evidenceId: string, actingUserId: string) {
     const evidence = await this.get(tenantId, evidenceId);
-    if (!evidence.storageKey) throw new NotFoundException('No file is attached to this evidence.');
+    if (!evidence.storageKey) {
+      throw new NotFoundException(
+        withReason('evidence.noFile', 'No file is attached to this evidence.'),
+      );
+    }
     const file = await prisma.evidenceFile.findFirst({
       where: { storageKey: evidence.storageKey, tenantId },
     });
-    if (!file) throw new NotFoundException('Evidence file not found.');
+    if (!file) {
+      throw new NotFoundException(
+        withReason('evidence.fileNotFound', 'The file for this evidence could not be found.'),
+      );
+    }
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
       action: 'evidence_file_downloaded',
@@ -95,22 +104,28 @@ export class EvidenceService {
     // outcome's verification directly — at least one link is required.
     if (!input.contributionId && !input.outcomeId) {
       throw new UnprocessableEntityException(
-        'Evidence needs to link to a contribution or an outcome.',
+        withReason(
+          'evidence.evidenceNeedsLink',
+          'Evidence needs to link to a contribution or an outcome.',
+        ),
       );
     }
-    await this.assertLinksExist(tenantId, input);
+    const outcomeIds = await this.supportedOutcomes(tenantId, input);
 
-    const evidence = await prisma.evidence.create({
-      data: {
-        tenantId,
-        contributionId: input.contributionId,
-        outcomeId: input.outcomeId,
-        source: input.source,
-        observedAt: new Date(input.observedAt),
-        classification: input.classification ?? 'INTERNAL',
-        createdById: actingUserId,
-        updatedById: actingUserId,
-      },
+    const evidence = await prisma.$transaction(async (tx) => {
+      await touchOutcomesForProof(tx, tenantId, outcomeIds, actingUserId);
+      return tx.evidence.create({
+        data: {
+          tenantId,
+          contributionId: input.contributionId,
+          outcomeId: input.outcomeId,
+          source: input.source,
+          observedAt: new Date(input.observedAt),
+          classification: input.classification ?? 'INTERNAL',
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+      });
     });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
@@ -137,16 +152,25 @@ export class EvidenceService {
     const evidence = await this.get(tenantId, evidenceId);
     if (evidence.storageKey) {
       throw new UnprocessableEntityException(
-        'This evidence already has a file — replace it to attach a new one instead.',
+        withReason(
+          'evidence.alreadyHasFile',
+          'This evidence already has a file. Replace the evidence to attach a new one.',
+        ),
       );
     }
     if (!ALLOWED_EVIDENCE_MIME_TYPES.includes(file.mimetype)) {
-      throw new BadRequestException(`Unsupported file type: ${file.mimetype}`);
+      throw new BadRequestException(
+        withReason(
+          'evidence.unsupportedFileType',
+          'This file type is not supported. Use PDF, PNG, JPEG, Word (.docx), Excel (.xlsx), CSV or plain text.',
+        ),
+      );
     }
 
     if (file.buffer.byteLength === 0) {
-      throw new BadRequestException('This file is empty.');
+      throw new BadRequestException(withReason('evidence.emptyFile', 'This file is empty.'));
     }
+    const outcomeIds = await this.supportedOutcomes(tenantId, evidence);
 
     const checksum = createHash('sha256').update(file.buffer).digest('hex');
     const storageKey = `${evidenceId}-${Date.now()}`;
@@ -156,6 +180,7 @@ export class EvidenceService {
     // The `storageKey: null` condition is what makes "only once" true when
     // uploads race: one wins, the rest match nothing and store nothing.
     const updated = await prisma.$transaction(async (tx) => {
+      await touchOutcomesForProof(tx, tenantId, outcomeIds, actingUserId);
       const { count } = await tx.evidence.updateMany({
         where: { id: evidenceId, tenantId, storageKey: null },
         data: {
@@ -170,7 +195,10 @@ export class EvidenceService {
       });
       if (count === 0) {
         throw new ConflictException(
-          'Another file was attached to this evidence first. Refresh and try again.',
+          withReason(
+            'evidence.fileAttachedFirst',
+            'Another file was attached to this evidence first. Refresh and try again.',
+          ),
         );
       }
       await tx.evidenceFile.create({
@@ -197,27 +225,33 @@ export class EvidenceService {
     actingUserId: string,
   ): Promise<Evidence> {
     const previous = await this.get(tenantId, evidenceId);
-    const existingReplacement = await prisma.evidence.findUnique({
-      where: { replacesEvidenceId: previous.id },
-      select: { id: true },
-    });
     const alreadyReplaced = () =>
-      new UnprocessableEntityException('This evidence has already been replaced.');
-    if (existingReplacement) throw alreadyReplaced();
+      new UnprocessableEntityException(
+        withReason('evidence.alreadyReplaced', 'This evidence has already been replaced.'),
+      );
+    const outcomeIds = await this.supportedOutcomes(tenantId, previous);
 
-    const replacement = await prisma.evidence
-      .create({
-        data: {
-          tenantId,
-          contributionId: previous.contributionId,
-          outcomeId: previous.outcomeId,
-          source: input.source,
-          observedAt: new Date(input.observedAt),
-          classification: input.classification ?? previous.classification,
-          replacesEvidenceId: previous.id,
-          createdById: actingUserId,
-          updatedById: actingUserId,
-        },
+    const replacement = await prisma
+      .$transaction(async (tx) => {
+        await touchOutcomesForProof(tx, tenantId, outcomeIds, actingUserId);
+        const existingReplacement = await tx.evidence.findUnique({
+          where: { replacesEvidenceId: previous.id },
+          select: { id: true },
+        });
+        if (existingReplacement) throw alreadyReplaced();
+        return tx.evidence.create({
+          data: {
+            tenantId,
+            contributionId: previous.contributionId,
+            outcomeId: previous.outcomeId,
+            source: input.source,
+            observedAt: new Date(input.observedAt),
+            classification: input.classification ?? previous.classification,
+            replacesEvidenceId: previous.id,
+            createdById: actingUserId,
+            updatedById: actingUserId,
+          },
+        });
       })
       .catch((error: unknown) => {
         // Two replacements at once: the unique `replacesEvidenceId` decides.

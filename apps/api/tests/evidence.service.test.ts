@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 
 const contributionFindFirst = vi.fn();
-const outcomeFindFirst = vi.fn();
+/** The locked outcome row, or nothing when it does not exist. */
+const lockOutcome = vi.fn();
+const outcomeUpdate = vi.fn();
+const draftOutcome = [{ status: 'DRAFT', contentEditorIds: ['user-1'] }];
 const evidenceFindFirst = vi.fn();
 const evidenceFindUnique = vi.fn();
 const evidenceCreate = vi.fn();
@@ -14,7 +17,11 @@ const evidenceUpdateMany = vi.fn();
 const evidenceFileCreate = vi.fn();
 const evidenceFileFindFirst = vi.fn();
 const txClient = {
+  $queryRaw: (...args: unknown[]) => lockOutcome(...args),
+  outcome: { update: (...args: unknown[]) => outcomeUpdate(...args) },
   evidence: {
+    findUnique: (...args: unknown[]) => evidenceFindUnique(...args),
+    create: (...args: unknown[]) => evidenceCreate(...args),
     updateMany: (...args: unknown[]) => evidenceUpdateMany(...args),
     findUniqueOrThrow: async () => evidence({ storageKey: 'x', checksum: 'abc' }),
   },
@@ -25,11 +32,8 @@ const transaction = vi.fn((run: (tx: typeof txClient) => Promise<unknown>) => ru
 vi.mock('@revn/db', () => ({
   prisma: {
     contribution: { findFirst: (...args: unknown[]) => contributionFindFirst(...args) },
-    outcome: { findFirst: (...args: unknown[]) => outcomeFindFirst(...args) },
     evidence: {
       findFirst: (...args: unknown[]) => evidenceFindFirst(...args),
-      findUnique: (...args: unknown[]) => evidenceFindUnique(...args),
-      create: (...args: unknown[]) => evidenceCreate(...args),
     },
     evidenceFile: {
       create: (...args: unknown[]) => evidenceFileCreate(...args),
@@ -59,7 +63,7 @@ function evidence(overrides: Record<string, unknown> = {}) {
 describe('EvidenceService.create — EVD-02', () => {
   beforeEach(() => {
     contributionFindFirst.mockReset();
-    outcomeFindFirst.mockReset();
+    lockOutcome.mockReset();
     evidenceCreate.mockReset();
   });
 
@@ -73,7 +77,7 @@ describe('EvidenceService.create — EVD-02', () => {
   });
 
   it('rejects when the linked outcome does not exist', async () => {
-    outcomeFindFirst.mockResolvedValue(null);
+    lockOutcome.mockResolvedValue([]);
     const service = new EvidenceService();
 
     await expect(
@@ -86,7 +90,7 @@ describe('EvidenceService.create — EVD-02', () => {
   });
 
   it('creates evidence linked directly to an outcome (INV-003)', async () => {
-    outcomeFindFirst.mockResolvedValue({ id: 'outcome-1' });
+    lockOutcome.mockResolvedValue(draftOutcome);
     evidenceCreate.mockResolvedValue(evidence());
     const service = new EvidenceService();
 
@@ -113,6 +117,7 @@ describe('EvidenceService.attachFile', () => {
     evidenceFileCreate.mockReset();
     evidenceFileCreate.mockResolvedValue({});
     transaction.mockClear();
+    lockOutcome.mockReset().mockResolvedValue(draftOutcome);
   });
 
   it('rejects when the evidence already has a file (EVD-04)', async () => {
@@ -183,6 +188,7 @@ describe('EvidenceService.replace — EVD-04', () => {
     evidenceFindFirst.mockReset();
     evidenceFindUnique.mockReset();
     evidenceCreate.mockReset();
+    lockOutcome.mockReset().mockResolvedValue(draftOutcome);
   });
 
   it('rejects replacing evidence that has already been replaced', async () => {

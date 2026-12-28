@@ -23,6 +23,7 @@ import { RoleGuard } from '../../identity-tenant/tenants/guards/role.guard';
 import { RequireRole } from '../../identity-tenant/tenants/decorators/require-role.decorator';
 import { CurrentUser } from '../../identity-tenant/auth/decorators/current-user.decorator';
 import { attachmentDisposition } from '../../../common/content-disposition';
+import { withReason } from '../../../common/reason';
 import type { JwtPayload } from '../../identity-tenant/auth/jwt-payload.type';
 
 // Same "Evidence/outcomes" row as Contributions/Outcomes — see docs/DECISIONS.md.
@@ -102,11 +103,15 @@ export class EvidenceController {
   ) {
     const data = await request.file({ limits: { fileSize: MAX_EVIDENCE_FILE_SIZE_BYTES } });
     if (!data) {
-      throw new UnprocessableEntityException('No file was uploaded.');
+      throw new UnprocessableEntityException(
+        withReason('evidence.noFileUploaded', 'No file was uploaded.'),
+      );
     }
     const buffer = await data.toBuffer();
     if (data.file.truncated) {
-      throw new PayloadTooLargeException('This file is larger than the upload limit.');
+      throw new PayloadTooLargeException(
+        withReason('common.fileTooLarge', 'This file is larger than the upload limit.'),
+      );
     }
 
     const evidence = await this.evidenceService.attachFile(

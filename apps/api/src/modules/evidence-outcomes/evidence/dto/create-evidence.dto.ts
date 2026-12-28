@@ -1,13 +1,6 @@
-import {
-  IsDateString,
-  IsIn,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 import { EVIDENCE_CLASSIFICATIONS, type EvidenceClassificationValue } from '../../classification';
 
 export class CreateEvidenceDto {
@@ -29,11 +22,11 @@ export class CreateEvidenceDto {
   source!: string;
 
   @ApiProperty()
-  @IsDateString()
+  @IsRealDate()
   observedAt!: string;
 
   @ApiPropertyOptional({ enum: EVIDENCE_CLASSIFICATIONS })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(EVIDENCE_CLASSIFICATIONS)
   classification?: EvidenceClassificationValue;
 }
