@@ -303,7 +303,7 @@ export function PartnershipsContent({
         description={t('description')}
         actions={
           canWrite || canImport || canExport ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {canExport && (
                 <DownloadButton
                   path={`/tenants/${tenantId}/partnerships/export.csv`}
