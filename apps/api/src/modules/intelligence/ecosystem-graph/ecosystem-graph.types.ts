@@ -43,6 +43,12 @@ export interface SimilarityEdge {
   components: EdgeComponent[];
 }
 
+/** The size of the map. Positions run from 0 to these. */
+export interface MapWorld {
+  width: number;
+  height: number;
+}
+
 export interface GraphNode {
   id: string;
   name: string;
@@ -51,13 +57,16 @@ export interface GraphNode {
   hqCity: string | null;
   hqCountry: string | null;
   centrality: number;
+  /** Drawn size, in the same units as the position. The layout keeps circles of this size apart. */
+  radius: number;
   x: number;
   y: number;
 }
 
 export interface GraphGroup {
   id: number;
-  label: string;
+  /** Null when its companies share no topic or tool to name it by. */
+  label: string | null;
   members: number;
   topTerms: string[];
 }
@@ -70,6 +79,7 @@ export interface GraphProvenance {
 }
 
 export interface EcosystemGraph {
+  world: MapWorld;
   nodes: GraphNode[];
   edges: SimilarityEdge[];
   groups: GraphGroup[];

@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { withReason } from '../../../common/reason';
 import { EcosystemGraphService } from './ecosystem-graph.service';
 import { RoleGuard } from '../../identity-tenant/tenants/guards/role.guard';
 import { RequireRole } from '../../identity-tenant/tenants/decorators/require-role.decorator';
@@ -51,7 +52,9 @@ export class EcosystemGraphController {
   @ApiOperation({ summary: 'Load the example account graph (pilot and local development only).' })
   async seedExample(@Param('tenantId') tenantId: string, @CurrentUser() claims: JwtPayload) {
     if (process.env.PILOT_AUTO_LOGIN !== 'true' && process.env.NODE_ENV === 'production') {
-      throw new NotFoundException();
+      throw new NotFoundException(
+        withReason('ecosystem.exampleUnavailable', 'Example data is not available here.'),
+      );
     }
     const result = await this.ecosystemGraphService.seedExample(tenantId, claims.sub);
     return { result };
