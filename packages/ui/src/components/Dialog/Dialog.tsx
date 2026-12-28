@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
+import { useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/cn';
@@ -27,6 +27,9 @@ export function DialogContent({
   // opened from state and have none, which would leave a keyboard user at the
   // top of the page, so remember what had focus when the dialog opened.
   const opener = useRef<Element | null>(null);
+  const [focusedBefore] = useState(() =>
+    typeof document === 'undefined' ? null : document.activeElement,
+  );
 
   return (
     <DialogPrimitive.Portal>
@@ -52,7 +55,10 @@ export function DialogContent({
         }}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
-          const target = opener.current;
+          // Radix skips the open event when a field with autoFocus has taken focus
+          // already; then it is whatever had focus before the dialog was drawn.
+          const target = opener.current ?? focusedBefore;
+          opener.current = null;
           if (event.defaultPrevented || !(target instanceof HTMLElement)) return;
           if (!target.isConnected || target === document.body) return;
           event.preventDefault();

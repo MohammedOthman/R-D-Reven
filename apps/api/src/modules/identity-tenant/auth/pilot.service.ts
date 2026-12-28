@@ -1,6 +1,6 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import * as argon2 from 'argon2';
-import { prisma, type User } from '@revn/db';
+import { Prisma, prisma, type User } from '@revn/db';
 import { generateOpaqueToken } from '../../../common/opaque-token';
 import { withReason } from '../../../common/reason';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
@@ -37,9 +37,26 @@ const personaUnavailable = () =>
 export class PilotService {
   constructor(private readonly authService: AuthService) {}
 
+  /**
+   * Prisma's upsert reads, then writes, so of two first visits to an empty
+   * database one can fail on a unique column at any of the steps below. By then
+   * the row is there to be found, so that visitor starts again.
+   */
   async startPilotSession(
     role: PilotRole = 'OWNER',
   ): Promise<{ user: User; tokens: IssuedTokens }> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.openSession(role);
+      } catch (error) {
+        const lostRace =
+          error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+        if (!lostRace || attempt === 10) throw error;
+      }
+    }
+  }
+
+  private async openSession(role: PilotRole): Promise<{ user: User; tokens: IssuedTokens }> {
     const tenant = await prisma.tenant.upsert({
       where: { slug: PILOT_TENANT_SLUG },
       update: {},

@@ -44,6 +44,35 @@ describe('Dialog', () => {
   });
 });
 
+describe('Dialog with a field that takes focus itself', () => {
+  function WithAutoFocus() {
+    const [open, setOpen] = useState(false);
+    return (
+      <>
+        <Button onClick={() => setOpen(true)}>Add a company</Button>
+        {open && (
+          <Dialog open onOpenChange={setOpen}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogTitle>Add a company</DialogTitle>
+              <input aria-label="Name" autoFocus />
+            </DialogContent>
+          </Dialog>
+        )}
+      </>
+    );
+  }
+
+  it('still returns focus to the control that opened it', async () => {
+    render(<WithAutoFocus />);
+    const opener = screen.getByRole('button', { name: 'Add a company' });
+    opener.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByLabelText('Name')).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+});
+
 describe('DirectionProvider', () => {
   it('lays Select out right-to-left in an Arabic page', () => {
     render(

@@ -22,7 +22,7 @@ export function StepChips({
 }: StepChipsProps) {
   const currentIndex = steps.findIndex((s) => s.id === currentStepId);
   return (
-    <ol className={cn('flex items-center gap-2', className)}>
+    <ol className={cn('flex flex-wrap items-center gap-2', className)}>
       {steps.map((step, index) => {
         const isCompleted = completedStepIds.includes(step.id);
         const isCurrent = step.id === currentStepId;
@@ -44,7 +44,9 @@ export function StepChips({
             <span
               className={cn(
                 'font-body text-sm whitespace-nowrap',
-                isCurrent ? 'text-ink font-semibold' : 'text-muted-body',
+                // Four names do not fit a phone. The current one stays; the
+                // others are still read out.
+                isCurrent ? 'text-ink font-semibold' : 'text-muted-body max-sm:sr-only',
               )}
             >
               {step.label}
@@ -52,7 +54,7 @@ export function StepChips({
             {index < steps.length - 1 && (
               <span
                 className={cn(
-                  'mx-1 h-px w-6 shrink-0',
+                  'h-px w-3 shrink-0 sm:mx-1 sm:w-6',
                   index < currentIndex ? 'bg-accent' : 'bg-[var(--border-default)]',
                 )}
                 aria-hidden="true"

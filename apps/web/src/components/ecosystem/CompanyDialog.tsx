@@ -194,7 +194,7 @@ export function CompanyDialog({
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="company-name" label={t('add.nameLabel')} error={errors.name} required>
-              <Input {...field('name')} maxLength={200} dir="auto" autoFocus />
+              <Input {...field('name')} maxLength={200} dir="auto" />
             </FormField>
             <FormField
               id="company-domain"

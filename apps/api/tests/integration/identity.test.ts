@@ -186,6 +186,26 @@ describe.skipIf(!hasTestDatabase)('Accounts, members and sessions', { timeout: 3
     });
   });
 
+  it('tells a suspended member so, and keeps their place open', async () => {
+    const { browser: owner, tenantId } = await organization();
+    const { browser: manager, membershipId } = await join(owner, tenantId, 'MANAGER');
+    const set = async (status: string) =>
+      (await change(owner, tenantId, membershipId, { status })).statusCode;
+
+    await set('SUSPENDED');
+    const me = (await manager.send('GET', '/tenants/me')).json();
+    expect(me).toMatchObject({ tenant: null, role: null, pausedIn: expect.any(String) });
+    // Starting an organization would make reactivating them impossible.
+    const attempt = await manager.send('POST', '/tenants', { name: 'My own' });
+    expect(attempt.json().reason).toBe('identity.accessPaused');
+    expect(await set('ACTIVE')).toBe(200);
+    expect((await manager.send('GET', '/tenants/me')).json().role).toBe('MANAGER');
+
+    await set('REMOVED');
+    expect((await manager.send('GET', '/tenants/me')).json()).toEqual({ tenant: null, role: null });
+    expect((await manager.send('POST', '/tenants', { name: 'My own' })).statusCode).toBe(201);
+  });
+
   it('lists everyone who is or was a member in the directory, with their status', async () => {
     const { browser: owner, tenantId } = await organization();
     const removed = await join(owner, tenantId, 'MANAGER');

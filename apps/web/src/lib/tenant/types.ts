@@ -21,4 +21,6 @@ export interface Tenant {
 export interface TenantWithRole {
   tenant: Tenant | null;
   role: MembershipRole | null;
+  /** Name of the organization that has suspended this person, when they have none to work in. */
+  pausedIn?: string;
 }

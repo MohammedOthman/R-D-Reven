@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
-import { Upload, Download, ArrowLeft } from 'lucide-react';
+import { Upload, ArrowLeft } from 'lucide-react';
 import {
   PageHeader,
   Card,
@@ -33,6 +33,7 @@ import {
   commitImport,
 } from '@/src/lib/imports/client';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
+import { DownloadButton } from '@/src/components/DownloadButton';
 import { FormError } from '@/src/components/FormError';
 import { describeApiError } from '@/src/lib/api/translate-error';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
@@ -49,8 +50,6 @@ import {
 } from '@/src/lib/imports/types';
 
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
-
 type Step = 'upload' | 'mapping' | 'preview' | 'results';
 
 const DISPOSITION_TONE: Record<
@@ -207,9 +206,13 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
     )
     .map((s) => s.id);
 
-  const rejectedHref = batch
-    ? `${API_URL}/tenants/${tenantId}/imports/${batch.id}/rejected.csv`
-    : undefined;
+  const rejectedRows = batch && batch.rejectedCount > 0 && (
+    <DownloadButton
+      path={`/tenants/${tenantId}/imports/${batch.id}/rejected.csv`}
+      fileName={`${batch.fileName.replace(/\.[^.]+$/, '')}-rejected.csv`}
+      label={t('preview.downloadRejectedLink')}
+    />
+  );
 
   const columns: DataTableColumn<ImportRow>[] = batch
     ? [
@@ -314,7 +317,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
             <CardDescription>{t('mapping.description', { count: batch.rowCount })}</CardDescription>
           </CardHeader>
           <form onSubmit={handleMappingSubmit}>
-            <CardContent className="grid grid-cols-2 gap-4">
+            <CardContent className="grid gap-4 sm:grid-cols-2">
               {IMPORT_TARGET_FIELDS.map((field) => (
                 <FormField
                   key={field}
@@ -379,19 +382,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
           {batch.updatedCount > 0 && <p className="text-muted-body text-sm">{t('updateNote')}</p>}
 
           <div className="flex items-center justify-between">
-            {batch.rejectedCount > 0 && rejectedHref ? (
-              <a
-                href={rejectedHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
-              >
-                <Download className="size-4" aria-hidden="true" />
-                {t('preview.downloadRejectedLink')}
-              </a>
-            ) : (
-              <span />
-            )}
+            {rejectedRows || <span />}
             <div className="flex items-center gap-2">
               <Button variant="ghost" disabled={busy} onClick={backToMapping} className="gap-1.5">
                 <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
@@ -430,19 +421,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
             />
           </CardContent>
           <CardFooter className="justify-between">
-            {batch.rejectedCount > 0 && rejectedHref ? (
-              <a
-                href={rejectedHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
-              >
-                <Download className="size-4" aria-hidden="true" />
-                {t('preview.downloadRejectedLink')}
-              </a>
-            ) : (
-              <span />
-            )}
+            {rejectedRows || <span />}
             <Button onClick={() => router.push('/partnerships')}>{t('results.doneButton')}</Button>
           </CardFooter>
         </Card>

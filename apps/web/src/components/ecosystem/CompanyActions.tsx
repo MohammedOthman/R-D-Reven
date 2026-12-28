@@ -56,14 +56,16 @@ export function CompanyActions({
     }
   };
 
+  // aria-disabled, not disabled: focus comes back to these buttons when the
+  // dialog closes, and a disabled button would drop it.
   const busy = loading || refreshing;
   return (
     <>
       <button
         type="button"
         className={className}
-        disabled={busy}
-        onClick={() => void start('edit')}
+        aria-disabled={busy || undefined}
+        onClick={busy ? undefined : () => void start('edit')}
       >
         <Pencil className="size-3.5" aria-hidden="true" />
         {t('edit.action')}
@@ -71,8 +73,8 @@ export function CompanyActions({
       <button
         type="button"
         className={className}
-        disabled={busy}
-        onClick={() => void start('archive')}
+        aria-disabled={busy || undefined}
+        onClick={busy ? undefined : () => void start('archive')}
       >
         <Archive className="size-3.5" aria-hidden="true" />
         {t('archive.action')}

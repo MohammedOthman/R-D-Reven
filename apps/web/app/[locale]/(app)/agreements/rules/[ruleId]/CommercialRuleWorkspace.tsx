@@ -445,7 +445,7 @@ function VersionDialog({
 
           <FormError message={error} />
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="rule-version-effective-from" label={t('effectiveFromLabel')}>
               <DateInput
                 id="rule-version-effective-from"
@@ -498,15 +498,18 @@ function VersionDialog({
               {t('conditionsLabel')}
             </p>
             {conditions.map((c, i) => (
-              <div key={i} className="flex items-end gap-2">
-                <FormField id={`condition-field-${i}`} label={i === 0 ? t('fieldLabel') : ''}>
+              <div
+                key={i}
+                className="grid gap-2 border-b border-[var(--border-subtle)] pb-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end sm:border-0 sm:pb-0"
+              >
+                <FormField id={`condition-field-${i}`} label={t('fieldLabel')}>
                   <Input
                     id={`condition-field-${i}`}
                     value={c.field}
                     onChange={(e) => updateCondition(i, { field: e.target.value })}
                   />
                 </FormField>
-                <FormField id={`condition-operator-${i}`} label={i === 0 ? t('operatorLabel') : ''}>
+                <FormField id={`condition-operator-${i}`} label={t('operatorLabel')}>
                   <Select
                     value={c.operator}
                     onValueChange={(v) => updateCondition(i, { operator: v as RuleOperator })}
@@ -523,7 +526,7 @@ function VersionDialog({
                     </SelectContent>
                   </Select>
                 </FormField>
-                <FormField id={`condition-value-${i}`} label={i === 0 ? t('valueLabel') : ''}>
+                <FormField id={`condition-value-${i}`} label={t('valueLabel')}>
                   <Input
                     id={`condition-value-${i}`}
                     value={c.value}

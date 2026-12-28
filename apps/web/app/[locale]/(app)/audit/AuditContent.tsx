@@ -3,7 +3,7 @@
 import { useWorkspaceDate, useWorkspaceTimezone } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Download } from 'lucide-react';
 import {
   PageHeader,
@@ -26,6 +26,7 @@ import {
   DialogDescription,
 } from '@revn/ui';
 import { FormError } from '@/src/components/FormError';
+import { saveFile } from '@/src/lib/save-file';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
 import { listAuditEvents, downloadAuditExport } from '@/src/lib/audit/client';
 import { dayRange } from '@/src/lib/audit/day-range';
@@ -51,6 +52,7 @@ export function AuditContent({
   currentRole: MembershipRole;
 }) {
   const formatDate = useWorkspaceDate();
+  const locale = useLocale();
   const t = useTranslations('audit');
   const timezone = useWorkspaceTimezone();
   const apiErrorMessage = useApiErrorMessage();
@@ -106,12 +108,7 @@ export function AuditContent({
     setExporting(true);
     setError(null);
     try {
-      const url = URL.createObjectURL(await downloadAuditExport(tenantId, applied));
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'audit-events.csv';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveFile(await downloadAuditExport(tenantId, applied), 'audit-events.csv');
     } catch (err) {
       setError(apiErrorMessage(err, t('genericError')));
     } finally {
@@ -123,6 +120,15 @@ export function AuditContent({
     setFilters(EMPTY_FILTERS);
     void search(EMPTY_FILTERS);
   };
+
+  // An event written by a newer or older version may have no name here yet.
+  const actionLabel = (action: string) =>
+    t.has(`actions.${action}`) ? t(`actions.${action}`) : action;
+  const recordLabel = (type: string) => (t.has(`records.${type}`) ? t(`records.${type}`) : type);
+  const byLabel = (options: Record<string, string>) =>
+    Object.entries(options).sort(([, one], [, other]) => one.localeCompare(other, locale));
+  const actionOptions = byLabel(t.raw('actions') as Record<string, string>);
+  const recordOptions = byLabel(t.raw('records') as Record<string, string>);
 
   const columns: DataTableColumn<AuditEvent>[] = [
     {
@@ -138,16 +144,12 @@ export function AuditContent({
     {
       key: 'action',
       header: t('actionHeader'),
-      render: (e) => e.action,
+      render: (e) => actionLabel(e.action),
     },
     {
       key: 'object',
       header: t('objectHeader'),
-      render: (e) => (
-        <span className="text-muted-body text-xs">
-          {e.objectType} · {e.objectId}
-        </span>
-      ),
+      render: (e) => <span className="text-muted-body text-xs">{recordLabel(e.objectType)}</span>,
     },
   ];
 
@@ -169,12 +171,24 @@ export function AuditContent({
           filters={
             <>
               <FormField id="audit-object-type" label={t('objectTypeLabel')}>
-                <Input
-                  id="audit-object-type"
-                  placeholder={t('objectTypePlaceholder')}
-                  value={filters.objectType ?? ''}
-                  onChange={(e) => setFilters((f) => ({ ...f, objectType: e.target.value }))}
-                />
+                <Select
+                  value={filters.objectType ?? NONE}
+                  onValueChange={(value) =>
+                    setFilters((f) => ({ ...f, objectType: value === NONE ? undefined : value }))
+                  }
+                >
+                  <SelectTrigger id="audit-object-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>{t('anyRecordOption')}</SelectItem>
+                    {recordOptions.map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </FormField>
               <FormField id="audit-object-id" label={t('objectIdLabel')}>
                 <Input
@@ -184,12 +198,24 @@ export function AuditContent({
                 />
               </FormField>
               <FormField id="audit-action" label={t('actionLabel')}>
-                <Input
-                  id="audit-action"
-                  placeholder={t('actionPlaceholder')}
-                  value={filters.action ?? ''}
-                  onChange={(e) => setFilters((f) => ({ ...f, action: e.target.value }))}
-                />
+                <Select
+                  value={filters.action ?? NONE}
+                  onValueChange={(value) =>
+                    setFilters((f) => ({ ...f, action: value === NONE ? undefined : value }))
+                  }
+                >
+                  <SelectTrigger id="audit-action">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>{t('anyActionOption')}</SelectItem>
+                    {actionOptions.map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </FormField>
               <FormField id="audit-actor" label={t('actorHeader')}>
                 <Select
@@ -281,13 +307,13 @@ export function AuditContent({
           {selected && (
             <div className="flex flex-col gap-4">
               <DialogHeader>
-                <DialogTitle>{selected.action}</DialogTitle>
+                <DialogTitle>{actionLabel(selected.action)}</DialogTitle>
                 <DialogDescription>
-                  {selected.objectType} · {selected.objectId}
+                  {recordLabel(selected.objectType)} · <bdi>{selected.objectId}</bdi>
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="grid grid-cols-2 gap-4 text-sm">
+              <div className="grid gap-4 text-sm sm:grid-cols-2">
                 <div>
                   <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
                     {t('actorHeader')}
@@ -300,7 +326,7 @@ export function AuditContent({
                   </p>
                   <p className="text-ink">{formatDate(selected.createdAt, true)}</p>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
                     {t('correlationLabel')}
                   </p>
@@ -308,12 +334,15 @@ export function AuditContent({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <p className="text-muted-body mb-1 text-xs font-medium tracking-[var(--tracking-label)] uppercase">
                     {t('beforeLabel')}
                   </p>
-                  <pre className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-xs">
+                  <pre
+                    dir="ltr"
+                    className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-left text-xs"
+                  >
                     {selected.before ? JSON.stringify(selected.before, null, 2) : t('noneOption')}
                   </pre>
                 </div>
@@ -321,7 +350,10 @@ export function AuditContent({
                   <p className="text-muted-body mb-1 text-xs font-medium tracking-[var(--tracking-label)] uppercase">
                     {t('afterLabel')}
                   </p>
-                  <pre className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-xs">
+                  <pre
+                    dir="ltr"
+                    className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-left text-xs"
+                  >
                     {selected.after ? JSON.stringify(selected.after, null, 2) : t('noneOption')}
                   </pre>
                 </div>

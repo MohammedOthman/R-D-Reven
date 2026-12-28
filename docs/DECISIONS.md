@@ -1279,6 +1279,10 @@ product rules, so change them here first if they are wrong.
 - **50 failures lock an email's sign-in for 15 minutes everywhere.** Someone
   could do that to another person on purpose, but without it guessing spread
   over many addresses has no limit. Existing sessions keep working.
+- **A suspended member cannot start an organization of their own.** They see that
+  their access is paused and whom to ask. Owning another organization would make
+  reactivating them impossible, and suspending promises that it is possible. A
+  removed member is free to start one.
 - **A member who joined another organization cannot be restored**: there is no
   switcher, so they would lose sight of one of the two.
 - **Production refuses to start** with the sample `JWT_ACCESS_SECRET` or without

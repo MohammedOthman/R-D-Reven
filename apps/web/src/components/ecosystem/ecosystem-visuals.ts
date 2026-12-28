@@ -1,4 +1,9 @@
-import type { FeatureFamily, GraphGroup, GraphNode } from '@/src/lib/ecosystem/types';
+import type {
+  EcosystemGraph,
+  FeatureFamily,
+  GraphGroup,
+  GraphNode,
+} from '@/src/lib/ecosystem/types';
 
 export interface GroupTone {
   fill: string;
@@ -79,7 +84,14 @@ export function companyMonogram(name: string): string {
 /**
  * Compute the set of top-quartile centrality hubs ("Key hubs").
  */
-export function computeHubIds(nodes: readonly GraphNode[]): Set<string> {
+export function computeHubIds({
+  nodes: all,
+  edges,
+}: Pick<EcosystemGraph, 'nodes' | 'edges'>): Set<string> {
+  // Centrality is a share of the whole map, so a company with no connection at
+  // all still has some.
+  const connected = new Set(edges.flatMap((edge) => [edge.source, edge.target]));
+  const nodes = all.filter((node) => connected.has(node.id));
   if (nodes.length <= 1) return new Set();
   const sorted = [...nodes].sort((a, b) => a.centrality - b.centrality);
   const threshold = sorted[Math.floor(sorted.length * 0.75)]!.centrality;

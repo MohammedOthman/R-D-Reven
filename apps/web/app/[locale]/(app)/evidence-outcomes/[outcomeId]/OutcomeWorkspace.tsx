@@ -698,7 +698,7 @@ function AddContributionDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="contribution-actor" label={t('actorLabel')} hint={t('actorHint')}>
               <PersonSelect
                 id="contribution-actor"
@@ -855,7 +855,7 @@ function AddEvidenceDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="evidence-observed" label={t('observedAtLabel')}>
               <DateInput
                 id="evidence-observed"

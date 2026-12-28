@@ -104,6 +104,9 @@ export function AgreementWorkspace({
   const apiErrorMessage = useApiErrorMessage();
   const [refreshing, refresh] = useRefresh();
   const canWrite = WRITE_ROLES.includes(currentRole);
+  const isEnded = ['EXPIRED', 'TERMINATED'].includes(initialAgreement.status);
+  // The same statuses the API accepts an approval in.
+  const isApprovable = ['IN_REVIEW', 'EFFECTIVE', 'AMENDED'].includes(initialAgreement.status);
   const canApprove = VERSION_APPROVE_ROLES.includes(currentRole);
 
   const agreement = initialAgreement;
@@ -208,7 +211,7 @@ export function AgreementWorkspace({
             <CardTitle>{t('versionsTitle')}</CardTitle>
             <CardDescription>{t('versionsDescription')}</CardDescription>
           </div>
-          {canWrite && agreement.status !== 'EXPIRED' && agreement.status !== 'TERMINATED' && (
+          {canWrite && !isEnded && (
             <DialogOpener
               size="sm"
               variant="secondary"
@@ -247,7 +250,7 @@ export function AgreementWorkspace({
                       label={t(`approvalStatus.${v.approvalStatus}`)}
                       tone={v.approvalStatus === 'APPROVED' ? 'positive' : 'neutral'}
                     />
-                    {canWrite && v.approvalStatus === 'DRAFT' && (
+                    {canWrite && !isEnded && v.approvalStatus === 'DRAFT' && (
                       <DialogOpener
                         variant="ghost"
                         size="sm"
@@ -258,6 +261,7 @@ export function AgreementWorkspace({
                       </DialogOpener>
                     )}
                     {canApprove &&
+                      isApprovable &&
                       v.approvalStatus === 'DRAFT' &&
                       mayApprove(v, members, currentUserId) && (
                         <DialogOpener
@@ -272,10 +276,20 @@ export function AgreementWorkspace({
                   </div>
                 </div>
                 {canApprove &&
+                  isApprovable &&
                   v.approvalStatus === 'DRAFT' &&
                   !mayApprove(v, members, currentUserId) && (
                     <p className="text-muted-body text-xs">{t('ownEditNotice')}</p>
                   )}
+                {canApprove && !isApprovable && !isEnded && v.approvalStatus === 'DRAFT' && (
+                  <p className="text-muted-body text-xs">
+                    {t(
+                      agreement.status === 'SUSPENDED'
+                        ? 'approveSuspendedNotice'
+                        : 'approveNotYetNotice',
+                    )}
+                  </p>
+                )}
                 {v.terms && <p className="text-ink text-sm whitespace-pre-wrap">{v.terms}</p>}
               </div>
             ))
@@ -403,7 +417,7 @@ function AddVersionDialog({
             <Textarea id="version-terms" value={terms} onChange={(e) => setTerms(e.target.value)} />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="version-effective-from" label={t('effectiveFromLabel')}>
               <DateInput
                 id="version-effective-from"
@@ -526,7 +540,7 @@ function EditVersionDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="edit-version-effective-from" label={t('effectiveFromLabel')}>
               <DateInput
                 id="edit-version-effective-from"

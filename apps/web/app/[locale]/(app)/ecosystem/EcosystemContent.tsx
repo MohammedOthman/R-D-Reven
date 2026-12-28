@@ -92,7 +92,7 @@ export function EcosystemContent({
     () => new Map(graph.groups.map((entry) => [entry.id, entry])),
     [graph.groups],
   );
-  const hubIds = useMemo(() => computeHubIds(graph.nodes), [graph.nodes]);
+  const hubIds = useMemo(() => computeHubIds(graph), [graph]);
 
   // A company on its own is not a group. The rest are listed largest first.
   const realGroups = useMemo(

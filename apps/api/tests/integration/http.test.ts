@@ -340,6 +340,21 @@ describe.skipIf(!hasTestDatabase)('Pilot mode over HTTP', () => {
   });
   afterAll(() => app?.close());
 
+  it('opens for everyone when several first visitors arrive at once', async () => {
+    // An empty pilot, as far as the service can tell.
+    const used = randomUUID();
+    await prisma.tenant.updateMany({ where: { slug: 'reven-pilot' }, data: { slug: used } });
+    const personas = await prisma.user.findMany({ where: { email: { endsWith: '@reven.pilot' } } });
+    for (const { id, email } of personas) {
+      await prisma.user.update({ where: { id }, data: { email: `${used}-${email}.old` } });
+    }
+    const visits = await Promise.all(
+      Array.from({ length: 6 }, () => new Browser(app).send('POST', '/auth/pilot-session')),
+    );
+    expect(visits.map((visit) => visit.statusCode)).toEqual([200, 200, 200, 200, 200, 200]);
+    expect(await prisma.tenant.count({ where: { slug: 'reven-pilot' } })).toBe(1);
+  });
+
   it('does not let a visitor change the shared team or organization', async () => {
     const browser = new Browser(app);
     expect((await browser.send('POST', '/auth/pilot-session')).statusCode).toBe(200);

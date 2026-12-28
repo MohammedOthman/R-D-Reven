@@ -13,15 +13,14 @@ interface InvitationPreview {
 }
 
 async function fetchPreview(token: string): Promise<InvitationPreview | null> {
-  try {
-    const res = await fetch(`${SERVER_API_URL}/auth/invitations/${encodeURIComponent(token)}`, {
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as InvitationPreview;
-  } catch {
-    return null;
-  }
+  const res = await fetch(`${SERVER_API_URL}/auth/invitations/${encodeURIComponent(token)}`, {
+    cache: 'no-store',
+  });
+  // Only the API can say the link is bad. If it is down, the error page offers
+  // another try instead of telling someone to ask for a new invitation.
+  if (res.status >= 500) throw new Error(`The API answered ${res.status}.`);
+  if (!res.ok) return null;
+  return (await res.json()) as InvitationPreview;
 }
 
 export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {

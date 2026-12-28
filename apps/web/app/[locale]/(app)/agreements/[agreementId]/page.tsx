@@ -54,7 +54,8 @@ export default async function AgreementDetailPage({
       tenantId={tenant.id}
       initialAgreement={agreement}
       partnerName={partner?.displayName ?? null}
-      initiatives={initiatives}
+      // The API refuses one from another partnership.
+      initiatives={initiatives.filter((i) => i.partnershipId === agreement.partnershipId)}
       members={members}
       currentRole={role}
       currentUserId={currentUser?.id ?? ''}

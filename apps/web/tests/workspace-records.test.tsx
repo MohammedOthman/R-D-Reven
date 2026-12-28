@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { useSyncExternalStore, type ReactNode } from 'react';
+import { ToastProvider } from '@revn/ui';
 import en from '../messages/en.json';
 import ar from '../messages/ar.json';
 import { InitiativeWorkspace } from '@/app/[locale]/(app)/initiatives/[initiativeId]/InitiativeWorkspace';
@@ -93,7 +94,7 @@ vi.mock('@/src/i18n/navigation', () => ({
 
 const page = (ui: ReactNode, locale: 'en' | 'ar' = 'en') => (
   <NextIntlClientProvider locale={locale} messages={locale === 'ar' ? ar : en}>
-    {ui}
+    <ToastProvider>{ui}</ToastProvider>
   </NextIntlClientProvider>
 );
 const show = (ui: ReactNode, locale: 'en' | 'ar' = 'en') => render(page(ui, locale));

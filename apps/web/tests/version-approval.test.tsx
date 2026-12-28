@@ -116,6 +116,18 @@ describe('approving a version', () => {
     expect(screen.getByText(/You edited this version/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['CAPTURED', /once the agreement is in review/, true],
+    ['SUSPENDED', /once it is effective again/, true],
+    ['TERMINATED', null, false],
+    ['EXPIRED', null, false],
+  ] as const)('is not offered while the agreement is %s', (status, notice, editable) => {
+    showAgreement({ status });
+    expect(approveButton()).toBeNull();
+    if (notice) expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(!!screen.queryByRole('button', { name: 'Edit' })).toBe(editable);
+  });
+
   it('is offered to them when nobody else active could approve', () => {
     showAgreement({
       userId: 'writer',

@@ -4,7 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
-import { Plus, Pencil, Archive, RotateCcw, Handshake, FileUp, Download } from 'lucide-react';
+import { Plus, Pencil, Archive, RotateCcw, Handshake, FileUp } from 'lucide-react';
 import {
   PageHeader,
   DataTable,
@@ -34,6 +34,7 @@ import { createPartner, updatePartner } from '@/src/lib/partners/client';
 import { createPartnership, updatePartnership } from '@/src/lib/partnerships/client';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
 import { DialogOpener } from '@/src/components/DialogOpener';
+import { DownloadButton } from '@/src/components/DownloadButton';
 import { FormError } from '@/src/components/FormError';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
 import { useRefresh } from '@/src/lib/use-refresh';
@@ -59,8 +60,6 @@ const IMPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN'];
 // same "Portfolio read" role set the list route itself is gated to.
 const EXPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
-
 const STAGE_TONE: Record<
   PartnershipStage,
   'neutral' | 'accent' | 'positive' | 'caution' | 'alert'
@@ -306,15 +305,11 @@ export function PartnershipsContent({
           canWrite || canImport || canExport ? (
             <div className="flex items-center gap-2">
               {canExport && (
-                <a
-                  href={`${API_URL}/tenants/${tenantId}/partnerships/export.csv`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
-                >
-                  <Download className="size-4" aria-hidden="true" />
-                  {t('exportButton')}
-                </a>
+                <DownloadButton
+                  path={`/tenants/${tenantId}/partnerships/export.csv`}
+                  fileName="partnerships.csv"
+                  label={t('exportButton')}
+                />
               )}
               {canImport && (
                 <Button
@@ -653,7 +648,7 @@ function PartnershipDialog({
 
           <FormError message={error} />
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="ship-owner" label={t('relationship.ownerLabel')}>
               <Select
                 value={values.ownerId}
@@ -709,7 +704,7 @@ function PartnershipDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField
               id="ship-cadence"
               label={t('relationship.cadenceLabel')}

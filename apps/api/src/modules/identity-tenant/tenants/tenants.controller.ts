@@ -46,7 +46,10 @@ export class TenantsController {
   })
   async me(@CurrentUser() claims: JwtPayload) {
     const result = await this.tenantsService.findForUser(claims.sub);
-    if (!result) return { tenant: null, role: null };
+    if (!result) {
+      const pausedIn = await this.tenantsService.pausedIn(claims.sub);
+      return { tenant: null, role: null, ...(pausedIn ? { pausedIn } : {}) };
+    }
     return { tenant: toPublicTenant(result.tenant), role: result.role };
   }
 

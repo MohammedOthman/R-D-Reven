@@ -22,6 +22,16 @@ export class TenantsService {
     return { tenant: membership.tenant, role: membership.role };
   }
 
+  /** The organization that has suspended this person, if that is why they have none to work in. */
+  async pausedIn(userId: string): Promise<string | null> {
+    const membership = await prisma.membership.findFirst({
+      where: { userId, status: 'SUSPENDED' },
+      select: { tenant: { select: { name: true } } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    return membership?.tenant.name ?? null;
+  }
+
   async findById(id: string): Promise<Tenant | null> {
     return prisma.tenant.findUnique({ where: { id } });
   }
@@ -39,8 +49,20 @@ export class TenantsService {
       // the first one's membership.
       await tx.$queryRaw`SELECT 1 FROM "users" WHERE "id" = ${ownerUserId} FOR UPDATE`;
       const existing = await tx.membership.findFirst({
-        where: { userId: ownerUserId, status: 'ACTIVE' },
+        where: { userId: ownerUserId, status: { in: ['ACTIVE', 'SUSPENDED'] } },
+        // ACTIVE sorts before SUSPENDED.
+        orderBy: { status: 'asc' },
       });
+      // An owner elsewhere can no longer be reactivated, and suspending someone
+      // promises that they can be.
+      if (existing?.status === 'SUSPENDED') {
+        throw new ConflictException(
+          withReason(
+            'identity.accessPaused',
+            'Your access to an organization is paused. Ask one of its owners or admins to restore it.',
+          ),
+        );
+      }
       if (existing) {
         throw new ConflictException(
           withReason('identity.alreadyInOrganization', 'You already belong to an organization.'),

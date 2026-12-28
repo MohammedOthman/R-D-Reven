@@ -521,7 +521,7 @@ function EditInitiativeDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="edit-owner" label={t('ownerLabel')}>
               <PersonSelect
                 id="edit-owner"
@@ -548,7 +548,7 @@ function EditInitiativeDialog({
             </FormField>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="edit-start-date" label={t('startDateLabel')}>
               <DateInput
                 id="edit-start-date"
@@ -572,7 +572,7 @@ function EditInitiativeDialog({
           >
             <Input id="edit-sm-type" value={smType} onChange={(e) => setSmType(e.target.value)} />
           </FormField>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="edit-sm-target" label={t('successMeasureTargetLabel')}>
               <Input
                 id="edit-sm-target"

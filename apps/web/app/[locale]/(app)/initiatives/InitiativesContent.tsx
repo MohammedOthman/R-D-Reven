@@ -5,7 +5,7 @@ import { useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
-import { Plus, Download } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import {
   PageHeader,
   DataTable,
@@ -30,6 +30,7 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createInitiative } from '@/src/lib/initiatives/client';
+import { DownloadButton } from '@/src/components/DownloadButton';
 import { FormError } from '@/src/components/FormError';
 import { PersonSelect } from '@/src/components/PersonSelect';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
@@ -46,8 +47,6 @@ const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
 // (Reviewer excluded, a real, different row from Partnership's).
 const EXPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER'];
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
-
 const STAGE_TONE: Record<InitiativeStage, 'neutral' | 'accent' | 'positive' | 'caution' | 'alert'> =
   {
     DRAFT: 'neutral',
@@ -146,15 +145,11 @@ export function InitiativesContent({
           canWrite || canExport ? (
             <div className="flex items-center gap-2">
               {canExport && (
-                <a
-                  href={`${API_URL}/tenants/${tenantId}/initiatives/export.csv`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
-                >
-                  <Download className="size-4" aria-hidden="true" />
-                  {t('exportButton')}
-                </a>
+                <DownloadButton
+                  path={`/tenants/${tenantId}/initiatives/export.csv`}
+                  fileName="initiatives.csv"
+                  label={t('exportButton')}
+                />
               )}
               {canWrite && (
                 <Button onClick={() => setFormOpen(true)} className="gap-1.5">
@@ -301,7 +296,7 @@ function CreateInitiativeDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="init-start-date" label={t('startDateLabel')}>
               <DateInput
                 id="init-start-date"

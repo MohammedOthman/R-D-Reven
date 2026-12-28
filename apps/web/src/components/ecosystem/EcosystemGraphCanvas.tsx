@@ -233,7 +233,7 @@ export function EcosystemGraphCanvas({
     () => new Map(graph.groups.map((entry) => [entry.id, entry])),
     [graph.groups],
   );
-  const hubIds = useMemo(() => computeHubIds(graph.nodes), [graph.nodes]);
+  const hubIds = useMemo(() => computeHubIds(graph), [graph]);
 
   const adjacency = useMemo(() => {
     const map = new Map<string, Map<string, GraphEdge>>();

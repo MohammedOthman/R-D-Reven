@@ -223,7 +223,8 @@ export function UpdateActionDialog({
         version: action.version,
         status,
         blockerReason: status === 'BLOCKED' ? blockerReason : undefined,
-        completionNote: status === 'DONE' ? completionNote || null : undefined,
+        // Whatever the button, a note typed above it is saved too.
+        completionNote: completionNote || null,
       });
       setPendingStatus(null);
       onOpenChange(false);

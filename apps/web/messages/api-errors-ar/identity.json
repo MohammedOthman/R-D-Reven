@@ -17,5 +17,6 @@
   "identity.alreadyInOrganization": "أنت عضو في مؤسسة بالفعل.",
   "identity.pilotLocked": "إدارة الحسابات غير متاحة في النسخة التجريبية.",
   "identity.pilotRoleUnavailable": "هذا الدور التجريبي غير متاح حاليًا.",
-  "identity.pilotOff": "الوضع التجريبي غير مفعّل."
+  "identity.pilotOff": "الوضع التجريبي غير مفعّل.",
+  "identity.accessPaused": "وصولك إلى إحدى المؤسسات موقوف مؤقتًا. اطلب من أحد مالكيها أو مسؤوليها إعادته."
 }

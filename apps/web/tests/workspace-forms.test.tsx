@@ -6,6 +6,8 @@ import { ToastProvider } from '@revn/ui';
 import messages from '../messages/en.json';
 import { PartnershipsContent } from '@/app/[locale]/(app)/partnerships/PartnershipsContent';
 import { AuditContent } from '@/app/[locale]/(app)/audit/AuditContent';
+import { AccessPausedNotice } from '@/src/components/AccessPausedNotice';
+import { DownloadButton } from '@/src/components/DownloadButton';
 import { WorkspaceErrorScreen } from '@/src/components/WorkspaceErrorScreen';
 import { LocaleSwitcherLink } from '@/src/components/LocaleSwitcherLink';
 import type { Partner } from '@/src/lib/partners/types';
@@ -19,6 +21,8 @@ const createPartnership = vi.fn();
 const listAuditEvents = vi.fn();
 const downloadAuditExport = vi.fn();
 const routerRefresh = vi.fn();
+const signOut = vi.fn();
+
 let query = '';
 
 vi.mock('@/src/lib/partners/client', () => ({
@@ -33,6 +37,7 @@ vi.mock('@/src/lib/audit/client', () => ({
   listAuditEvents: (...args: unknown[]) => listAuditEvents(...args),
   downloadAuditExport: (...args: unknown[]) => downloadAuditExport(...args),
 }));
+vi.mock('@/src/lib/auth/client', () => ({ signOut: () => signOut() }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(query) }));
 vi.mock('@/src/i18n/navigation', () => ({
   Link: ({ href, children }: { href: string; children: ReactNode }) => (
@@ -310,7 +315,7 @@ describe('audit search', () => {
         currentRole="OWNER"
       />,
     );
-    fireEvent.change(screen.getByLabelText('Action'), { target: { value: 'typed_only' } });
+    fireEvent.change(screen.getByLabelText('Record ID'), { target: { value: 'typed_only' } });
     fireEvent.click(screen.getByRole('button', { name: /load more/i }));
     await waitFor(() => expect(listAuditEvents).toHaveBeenLastCalledWith('t', { cursor: 'first' }));
     downloadAuditExport.mockRejectedValue(
@@ -332,7 +337,7 @@ describe('audit search', () => {
     fireEvent.click(screen.getByRole('button', { name: /search/i }));
     await waitFor(() =>
       expect(listAuditEvents).toHaveBeenLastCalledWith('t', {
-        action: 'typed_only',
+        objectId: 'typed_only',
         from: undefined,
         to: '2026-12-23T20:59:59.999Z',
       }),
@@ -345,6 +350,31 @@ describe('LocaleSwitcherLink', () => {
     query = 'token=abc123';
     show(<LocaleSwitcherLink />);
     expect(screen.getByRole('link')).toHaveAttribute('href', '/reset-password?token=abc123');
+  });
+});
+
+describe('a suspended member', () => {
+  it('is told whom to ask, and can sign out', async () => {
+    signOut.mockResolvedValue(undefined);
+    show(<AccessPausedNotice organization="شركة الأفق" email="m@example.test" />);
+    expect(screen.getByRole('heading')).toHaveTextContent('Your access is paused');
+    expect(screen.getByText('شركة الأفق')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
+  });
+});
+
+describe('file downloads', () => {
+  it('explains a refusal on the page instead of opening it in a tab', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ code: 'FORBIDDEN' }), { status: 403 })),
+    );
+    show(<DownloadButton path="/tenants/t/x.csv" fileName="x.csv" label="Export CSV" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    expect(await screen.findByText("The file couldn't be downloaded")).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 });
 
