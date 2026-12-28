@@ -1,8 +1,10 @@
 import { setRequestLocale } from 'next-intl/server';
 import { redirect } from '@/src/i18n/navigation';
 import { getCurrentUser } from '@/src/lib/auth/session';
+import { SignedInNotice } from '@/src/components/SignedInNotice';
 import { AcceptInviteForm } from './AcceptInviteForm';
 import { SERVER_API_URL } from '@/src/lib/api/server-url';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 
 interface InvitationPreview {
   email: string;
@@ -12,7 +14,7 @@ interface InvitationPreview {
 
 async function fetchPreview(token: string): Promise<InvitationPreview | null> {
   try {
-    const res = await fetch(`${SERVER_API_URL}/auth/invitations/${token}`, {
+    const res = await fetch(`${SERVER_API_URL}/auth/invitations/${encodeURIComponent(token)}`, {
       cache: 'no-store',
     });
     if (!res.ok) return null;
@@ -20,6 +22,10 @@ async function fetchPreview(token: string): Promise<InvitationPreview | null> {
   } catch {
     return null;
   }
+}
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'auth.acceptInvite.title');
 }
 
 export default async function AcceptInvitePage({
@@ -34,11 +40,13 @@ export default async function AcceptInvitePage({
   setRequestLocale(locale);
 
   const user = await getCurrentUser();
-  if (user) {
+  if (user && !token) {
     redirect({ href: '/workspace', locale });
   }
 
+  // Checked first: nobody should sign out for a link that no longer works.
   const preview = token ? await fetchPreview(token) : null;
+  if (user && preview) return <SignedInNotice email={user.email} kind="invite" />;
 
   return <AcceptInviteForm token={token} preview={preview} />;
 }

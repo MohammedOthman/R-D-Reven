@@ -8,13 +8,18 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { Card, CardContent, FormField, Button } from '@revn/ui';
 import { Link } from '@/src/i18n/navigation';
 import { resetPassword } from '@/src/lib/auth/client';
+import { hasCode, useAccountForm } from '@/src/lib/auth/use-account-form';
+import { FormError } from '@/src/components/FormError';
 
 export function ResetPasswordForm({ token }: { token?: string }) {
   const t = useTranslations('auth.resetPassword');
   const [newPassword, setNewPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [linkRefused, setLinkRefused] = useState(false);
+  const form = useAccountForm({
+    password: { id: 'reset-password', apiField: 'newPassword', rule: 'newPassword' },
+  });
+  const { submitting } = form;
 
   if (!token) {
     return (
@@ -35,14 +40,15 @@ export function ResetPasswordForm({ token }: { token?: string }) {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
-    setError(null);
+    if (!form.begin({ password: newPassword })) return;
+    setLinkRefused(false);
     try {
       await resetPassword({ token, newPassword });
       setDone(true);
-    } catch {
-      setError(t('genericError'));
-      setSubmitting(false);
+    } catch (error) {
+      const refused = hasCode(error, 'UNAUTHENTICATED');
+      setLinkRefused(refused);
+      form.fail(error, refused ? t('genericError') : t('requestFailed'));
     }
   };
 
@@ -78,8 +84,8 @@ export function ResetPasswordForm({ token }: { token?: string }) {
           <FormField
             id="reset-password"
             label={t('newPasswordLabel')}
-            hint={error ? undefined : t('passwordHint')}
-            error={error ?? undefined}
+            hint={t('passwordHint')}
+            error={form.fieldErrors.password}
           >
             <PasswordInput
               id="reset-password"
@@ -87,11 +93,21 @@ export function ResetPasswordForm({ token }: { token?: string }) {
               autoComplete="new-password"
               minLength={12}
               required
-              invalid={!!error}
+              invalid={!!form.fieldErrors.password}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
             />
           </FormField>
+
+          <FormError message={form.formError} />
+          {linkRefused && (
+            <Link
+              href="/forgot-password"
+              className="text-accent text-sm font-medium hover:underline"
+            >
+              {t('requestNewLink')}
+            </Link>
+          )}
 
           <Button type="submit" loading={submitting} className="w-full">
             {submitting ? t('submitting') : t('submit')}

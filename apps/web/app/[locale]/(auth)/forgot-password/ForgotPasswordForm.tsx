@@ -6,23 +6,28 @@ import { MailCheck } from 'lucide-react';
 import { Card, CardContent, FormField, Input, Button } from '@revn/ui';
 import { Link } from '@/src/i18n/navigation';
 import { requestPasswordReset } from '@/src/lib/auth/client';
+import { useAccountForm } from '@/src/lib/auth/use-account-form';
+import { FormError } from '@/src/components/FormError';
 
 export function ForgotPasswordForm() {
   const t = useTranslations('auth.forgotPassword');
   const [email, setEmail] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
+  const form = useAccountForm({
+    email: { id: 'forgot-email', apiField: 'email', rule: 'email' },
+  });
+  const { submitting } = form;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
+    if (!form.begin({ email })) return;
     try {
-      await requestPasswordReset({ email });
-    } finally {
-      // Always show the same success state — the API deliberately doesn't
-      // reveal whether the address is registered (PRD §7.1).
+      // The API answers the same whether or not the address is registered
+      // (PRD §7.1), so an error here says nothing about the account.
+      await requestPasswordReset({ email: email.trim() });
       setSent(true);
-      setSubmitting(false);
+    } catch (error) {
+      form.fail(error, t('requestFailed'));
     }
   };
 
@@ -55,16 +60,19 @@ export function ForgotPasswordForm() {
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-          <FormField id="forgot-email" label={t('emailLabel')}>
+          <FormField id="forgot-email" label={t('emailLabel')} error={form.fieldErrors.email}>
             <Input
               id="forgot-email"
               type="email"
               autoComplete="email"
               required
+              invalid={!!form.fieldErrors.email}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
           </FormField>
+
+          <FormError message={form.formError} />
 
           <Button type="submit" loading={submitting} className="w-full">
             {submitting ? t('submitting') : t('submit')}

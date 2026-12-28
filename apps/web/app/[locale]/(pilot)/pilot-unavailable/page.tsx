@@ -4,6 +4,11 @@ import { connection } from 'next/server';
 import { Card, CardContent, buttonVariants } from '@revn/ui';
 import { CenteredCardLayout } from '@/src/components/CenteredCardLayout';
 import { Link } from '@/src/i18n/navigation';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'pilot.unavailableTitle');
+}
 
 export default async function PilotUnavailablePage({
   params,
@@ -24,7 +29,11 @@ export default async function PilotUnavailablePage({
           <p role="status" className="text-muted-body text-sm leading-relaxed">
             {t('unavailableDescription')}
           </p>
-          <Link prefetch={false} href="/workspace" className={buttonVariants({ variant: 'primary' })}>
+          <Link
+            prefetch={false}
+            href="/workspace"
+            className={buttonVariants({ variant: 'primary' })}
+          >
             {t('retryAction')}
           </Link>
         </CardContent>

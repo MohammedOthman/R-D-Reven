@@ -6,9 +6,14 @@ import { getAgreement } from '@/src/lib/agreements/session';
 import { getPartnerships } from '@/src/lib/partnerships/session';
 import { getPartners } from '@/src/lib/partners/session';
 import { getInitiatives } from '@/src/lib/initiatives/session';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import { AgreementWorkspace } from './AgreementWorkspace';
 
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'nav.agreements');
+}
 
 export default async function AgreementDetailPage({
   params,
@@ -36,7 +41,9 @@ export default async function AgreementDetailPage({
   }
 
   const partnership = partnerships.find((p) => p.id === agreement.partnershipId) ?? null;
-  const partner = partnership ? (partners.find((p) => p.id === partnership.partnerId) ?? null) : null;
+  const partner = partnership
+    ? (partners.find((p) => p.id === partnership.partnerId) ?? null)
+    : null;
 
   return (
     <AgreementWorkspace

@@ -5,25 +5,27 @@ import { useTranslations } from 'next-intl';
 import { Card, CardContent, FormField, Input, Button } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createTenant } from '@/src/lib/tenant/client';
+import { useAccountForm } from '@/src/lib/auth/use-account-form';
+import { FormError } from '@/src/components/FormError';
 
 export function CreateOrganizationForm() {
   const t = useTranslations('onboarding.createOrganization');
   const router = useRouter();
   const [name, setName] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const form = useAccountForm({
+    name: { id: 'org-name', apiField: 'name', rule: 'organization' },
+  });
+  const { submitting, fieldErrors } = form;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
-    setError(null);
+    if (!form.begin({ name })) return;
     try {
-      await createTenant({ name });
+      await createTenant({ name: name.trim() });
       router.replace('/workspace');
       router.refresh();
-    } catch {
-      setError(t('genericError'));
-      setSubmitting(false);
+    } catch (error) {
+      form.fail(error, t('genericError'));
     }
   };
 
@@ -39,16 +41,18 @@ export function CreateOrganizationForm() {
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-          <FormField id="org-name" label={t('nameLabel')} error={error ?? undefined}>
+          <FormField id="org-name" label={t('nameLabel')} error={fieldErrors.name}>
             <Input
               id="org-name"
               autoComplete="organization"
               required
-              invalid={!!error}
+              invalid={!!fieldErrors.name}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
           </FormField>
+
+          <FormError message={form.formError} />
 
           <Button type="submit" loading={submitting} className="w-full">
             {submitting ? t('submitting') : t('submit')}
