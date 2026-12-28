@@ -24,8 +24,14 @@ class FakePrismaClientKnownRequestError extends Error {
 }
 
 const txClient = {
-  commercialRule: { update: (...args: unknown[]) => commercialRuleUpdate(...args) },
+  $queryRaw: async () => [{}],
+  commercialRule: {
+    findFirst: (...args: unknown[]) => commercialRuleFindFirst(...args),
+    update: (...args: unknown[]) => commercialRuleUpdate(...args),
+  },
   commercialRuleVersion: {
+    findFirst: (...args: unknown[]) => commercialRuleVersionFindFirst(...args),
+    create: (...args: unknown[]) => commercialRuleVersionCreate(...args),
     findMany: (...args: unknown[]) => commercialRuleVersionFindMany(...args),
     update: (...args: unknown[]) => commercialRuleVersionUpdate(...args),
   },
@@ -76,6 +82,7 @@ function ruleVersion(overrides: Record<string, unknown> = {}) {
     commercialRuleId: 'rule-1',
     versionNumber: 1,
     precedence: 0,
+    contentEditorIds: ['drafter-1'],
     definition: validDefinition,
     effectiveFrom: new Date('2026-01-01'),
     effectiveTo: null,

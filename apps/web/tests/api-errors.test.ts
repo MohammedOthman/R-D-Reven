@@ -43,4 +43,30 @@ describe('describeApiError', () => {
     expect(describeApiError({ ...body, reason: 'common.unheardOf' }, 'ar')).toBeNull();
     expect(describeApiError({ message: 'x' }, 'ar')).toBeNull();
   });
+
+  it('translates a list of field ids one by one, and leaves names with a comma alone', () => {
+    const terms: Record<string, string> = { health: 'الحالة', nextReviewAt: 'موعد المراجعة' };
+    const term = (value: string) => terms[value] ?? value;
+    const missing = {
+      message: 'Fill in these fields first: health, next review date.',
+      reason: 'portfolio.fieldsMissing',
+    };
+    expect(
+      describeApiError({ ...missing, params: { fields: 'health, nextReviewAt' } }, 'ar', term),
+    ).toContain('الحالة، موعد المراجعة');
+    expect(describeApiError({ ...missing, params: { fields: 'health' } }, 'ar', term)).toContain(
+      'الحالة',
+    );
+    expect(
+      describeApiError(
+        {
+          message: 'x',
+          reason: 'portfolio.duplicatePartner',
+          params: { name: 'Health, health' },
+        },
+        'ar',
+        term,
+      ),
+    ).toContain('«Health, health»');
+  });
 });

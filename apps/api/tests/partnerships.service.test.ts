@@ -179,6 +179,23 @@ describe('PartnershipsService.update — stage transitions', () => {
     expect(partnershipUpdate).not.toHaveBeenCalled();
   });
 
+  it('names every missing field in words, and by id for the web app to translate', async () => {
+    partnershipFindFirst.mockResolvedValue(
+      baseline({ stage: 'PLANNING', motion: '   ', objective: 'Grow', cadence: '\t' }),
+    );
+    const service = new PartnershipsService();
+
+    await expect(
+      service.update('tenant-1', 'partner-1', { version: 1, stage: 'ACTIVE' }, 'user-1'),
+    ).rejects.toMatchObject({
+      response: {
+        reason: 'portfolio.fieldsMissing',
+        message: 'Fill in these fields first: owner, motion, cadence, health, next review date.',
+        params: { fields: 'ownerId, motion, cadence, health, nextReviewAt' },
+      },
+    });
+  });
+
   it('allows Planning -> Active once every readiness field is present', async () => {
     partnershipFindFirst.mockResolvedValue(
       baseline({

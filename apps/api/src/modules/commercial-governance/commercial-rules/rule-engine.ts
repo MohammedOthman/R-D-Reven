@@ -1,4 +1,5 @@
 import { UnprocessableEntityException } from '@nestjs/common';
+import { withReason } from '../../../common/reason';
 
 // RULE-01: "approved condition/operator catalog" — a fixed, small,
 // explainable set, deliberately not arbitrary code, so evaluation stays
@@ -40,31 +41,55 @@ export interface RuleEvaluationResult {
 /** RULE-01: "invalid/ambiguous conditions rejected" — validated once, at creation/edit time, not re-validated on every evaluation. */
 export function assertValidDefinition(definition: unknown): asserts definition is RuleDefinition {
   if (typeof definition !== 'object' || definition === null) {
-    throw new UnprocessableEntityException('A rule definition must be an object.');
+    throw new UnprocessableEntityException(
+      withReason('commercial.ruleShape', 'A rule needs conditions and a way to combine them.'),
+    );
   }
   const { combinator, conditions } = definition as Record<string, unknown>;
   if (combinator !== 'AND' && combinator !== 'OR') {
-    throw new UnprocessableEntityException('A rule definition needs combinator "AND" or "OR".');
+    throw new UnprocessableEntityException(
+      withReason(
+        'commercial.ruleCombinator',
+        'Choose whether a rule needs all of its conditions or any of them.',
+      ),
+    );
   }
   if (!Array.isArray(conditions) || conditions.length === 0) {
-    throw new UnprocessableEntityException('A rule definition needs at least one condition.');
+    throw new UnprocessableEntityException(
+      withReason('commercial.ruleEmpty', 'A rule needs at least one condition.'),
+    );
   }
   if (conditions.length > MAX_RULE_CONDITIONS) {
     throw new UnprocessableEntityException(
-      `A rule definition can have at most ${MAX_RULE_CONDITIONS} conditions.`,
+      withReason(
+        'commercial.ruleTooLong',
+        `A rule can have at most ${MAX_RULE_CONDITIONS} conditions.`,
+        { limit: MAX_RULE_CONDITIONS },
+      ),
     );
   }
   for (const condition of conditions) {
     if (typeof condition !== 'object' || condition === null) {
-      throw new UnprocessableEntityException('Each condition must be an object.');
+      throw new UnprocessableEntityException(
+        withReason(
+          'commercial.conditionShape',
+          'Each condition needs a field, a comparison and a value.',
+        ),
+      );
     }
     const { field, operator, value } = condition as Record<string, unknown>;
     if (typeof field !== 'string' || !field.trim()) {
-      throw new UnprocessableEntityException('Each condition needs a non-empty field name.');
+      throw new UnprocessableEntityException(
+        withReason('commercial.conditionField', 'Each condition needs a field name.'),
+      );
     }
     if (!RULE_OPERATORS.includes(operator as RuleOperator)) {
       throw new UnprocessableEntityException(
-        `"${String(operator)}" is not an approved operator. Use one of: ${RULE_OPERATORS.join(', ')}.`,
+        withReason(
+          'commercial.conditionOperator',
+          `"${String(operator)}" is not a comparison a rule can use. Use one of: ${RULE_OPERATORS.join(', ')}.`,
+          { operator: String(operator), allowed: RULE_OPERATORS.join(', ') },
+        ),
       );
     }
     assertComparableValue(operator as RuleOperator, value);
@@ -85,23 +110,35 @@ function assertComparableValue(operator: RuleOperator, value: unknown): void {
     case 'lt':
     case 'lte':
       if (!Number.isFinite(value)) {
-        throw new UnprocessableEntityException(`"${operator}" needs a number to compare with.`);
+        throw new UnprocessableEntityException(
+          withReason(
+            'commercial.conditionNumber',
+            `"${operator}" needs a number to compare with.`,
+            { operator },
+          ),
+        );
       }
       return;
     case 'in':
       if (!Array.isArray(value) || value.length === 0 || !value.every(isScalar)) {
-        throw new UnprocessableEntityException('"in" needs a list with at least one value.');
+        throw new UnprocessableEntityException(
+          withReason('commercial.conditionList', '"in" needs a list with at least one value.'),
+        );
       }
       return;
     case 'contains':
       if (typeof value !== 'string' || value === '') {
-        throw new UnprocessableEntityException('"contains" needs text to look for.');
+        throw new UnprocessableEntityException(
+          withReason('commercial.conditionText', '"contains" needs text to look for.'),
+        );
       }
       return;
     case 'eq':
     case 'ne':
       if (!isScalar(value)) {
-        throw new UnprocessableEntityException('Each condition needs a comparison value.');
+        throw new UnprocessableEntityException(
+          withReason('commercial.conditionValue', 'Each condition needs a value to compare with.'),
+        );
       }
   }
 }

@@ -1,6 +1,7 @@
-import { IsInt, IsObject, IsOptional, IsString, Min, ValidateNested } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { MAX_INT4 } from '../../../../common/limits';
 
 /** One property per `ImportTargetField` in `imports.constants.ts` — kept in sync by hand since class-validator DTOs can't be built from that const array. */
 export class ImportMappingDto {
@@ -55,6 +56,7 @@ export class SetMappingDto {
   @ApiProperty()
   @IsInt()
   @Min(1)
+  @Max(MAX_INT4)
   version!: number;
 
   @ApiProperty({ type: ImportMappingDto })

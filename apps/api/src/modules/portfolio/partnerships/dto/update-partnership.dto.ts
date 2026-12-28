@@ -1,15 +1,9 @@
-import {
-  IsDateString,
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Min,
-  MaxLength,
-} from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, Min, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import type { PartnershipHealth, PartnershipStage } from '@revn/db';
+import { MAX_INT4 } from '../../../../common/limits';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
+import { FIELD_LIMITS } from '../../field-limits';
 
 const STAGES: PartnershipStage[] = [
   'PROSPECT',
@@ -29,10 +23,11 @@ export class UpdatePartnershipDto {
   @ApiProperty()
   @IsInt()
   @Min(1)
+  @Max(MAX_INT4)
   version!: number;
 
   @ApiPropertyOptional({ enum: STAGES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(STAGES)
   stage?: PartnershipStage;
 
@@ -56,19 +51,19 @@ export class UpdatePartnershipDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(FIELD_LIMITS.motion)
   motion?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  @MaxLength(2000)
+  @MaxLength(FIELD_LIMITS.objective)
   objective?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(FIELD_LIMITS.cadence)
   cadence?: string;
 
   @ApiPropertyOptional({ enum: HEALTH_VALUES })
@@ -78,6 +73,6 @@ export class UpdatePartnershipDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   nextReviewAt?: string;
 }

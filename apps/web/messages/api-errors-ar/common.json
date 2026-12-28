@@ -1,4 +1,5 @@
 {
   "common.inactiveMember": "يجب أن يكون كل من تُسند إليه المهمة عضوًا نشطًا في هذه المؤسسة.",
-  "common.fileTooLarge": "هذا الملف أكبر من الحد المسموح."
+  "common.fileTooLarge": "هذا الملف أكبر من الحد المسموح.",
+  "common.unsupportedCharacter": "يحتوي النص على حرف لا يمكن حفظه. احذفه ثم حاول مجددًا."
 }

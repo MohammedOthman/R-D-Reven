@@ -14,8 +14,19 @@ class FakePrismaClientKnownRequestError extends Error {
   }
 }
 
+let takenNames: string[] = [];
+/** The transaction client reaches the same mocks; its lock query has nothing to wait for. */
+const txClient = {
+  $queryRaw: async () => [{ names: takenNames }],
+  partner: {
+    create: (...args: unknown[]) => partnerCreate(...args),
+    update: (...args: unknown[]) => partnerUpdate(...args),
+  },
+};
+
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     partner: {
       findMany: (...args: unknown[]) => partnerFindMany(...args),
       findFirst: (...args: unknown[]) => partnerFindFirst(...args),
@@ -30,6 +41,7 @@ const { PartnersService } = await import('../src/modules/portfolio/partners/part
 
 describe('PartnersService.create', () => {
   beforeEach(() => {
+    takenNames = [];
     partnerCreate.mockReset();
   });
 
@@ -63,6 +75,33 @@ describe('PartnersService.create', () => {
     );
   });
 
+  it('refuses a name that differs from an existing one only by case or spaces', async () => {
+    takenNames = ['Acme  Trading'];
+    const service = new PartnersService();
+
+    await expect(
+      service.create('tenant-1', { legalName: 'ACME trading' }, 'user-1'),
+    ).rejects.toMatchObject({
+      response: { reason: 'portfolio.duplicatePartner', params: { name: 'Acme  Trading' } },
+    });
+    expect(partnerCreate).not.toHaveBeenCalled();
+  });
+
+  it('stores domains the way matching reads them', async () => {
+    partnerCreate.mockResolvedValue({ id: 'p1' });
+    const service = new PartnersService();
+
+    await service.create(
+      'tenant-1',
+      { legalName: 'Acme', domains: ['https://www.Acme.com/about', 'acme.com', ' '] },
+      'user-1',
+    );
+
+    expect(partnerCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ domains: ['acme.com'] }) }),
+    );
+  });
+
   it('maps a unique-constraint violation to a ConflictException', async () => {
     partnerCreate.mockRejectedValue(new FakePrismaClientKnownRequestError('P2002'));
     const service = new PartnersService();
@@ -75,6 +114,7 @@ describe('PartnersService.create', () => {
 
 describe('PartnersService.update', () => {
   beforeEach(() => {
+    takenNames = [];
     partnerFindFirst.mockReset();
     partnerUpdate.mockReset();
   });
@@ -113,7 +153,7 @@ describe('PartnersService.update', () => {
   });
 
   it('maps a duplicate legalName on update to ConflictException', async () => {
-    partnerFindFirst.mockResolvedValue({ id: 'p1', version: 1 });
+    partnerFindFirst.mockResolvedValue({ id: 'p1', legalName: 'Mine', version: 1 });
     partnerUpdate.mockRejectedValue(new FakePrismaClientKnownRequestError('P2002'));
     const service = new PartnersService();
 

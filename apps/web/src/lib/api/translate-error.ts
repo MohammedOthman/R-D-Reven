@@ -21,8 +21,20 @@ export const ARABIC_API_ERRORS: Record<string, string> = {
 };
 
 /**
+ * A param may hold one enum value or a comma-separated list of ids, such as
+ * the fields still to fill in. A list is translated only when every item is a
+ * known term: a company name can contain a comma too.
+ */
+function translateParam(value: string, term: (value: string) => string): string {
+  const items = value.split(', ');
+  const words = items.map(term);
+  return words.every((word, i) => word !== items[i]) ? words.join('، ') : value;
+}
+
+/**
  * What to tell the person, or null when the API's answer explains nothing they
- * could act on. `term` translates an enum value used as a param.
+ * could act on. `term` translates an enum value or a field id used as a param,
+ * and returns anything else unchanged.
  */
 export function describeApiError(
   body: Pick<ApiErrorBody, 'message' | 'reason' | 'params'>,
@@ -35,6 +47,6 @@ export function describeApiError(
   if (!template) return null;
   return template.replace(/\{(\w+)\}/g, (gap, name: string) => {
     const value = body.params?.[name];
-    return value === undefined ? gap : term(String(value));
+    return value === undefined ? gap : translateParam(String(value), term);
   });
 }

@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ConflictException, UnprocessableEntityException } from '@nestjs/common';
-import { createWorkspace, hasTestDatabase, outcomes, prisma, type Workspace } from './helpers';
+import {
+  auditActions,
+  createWorkspace,
+  hasTestDatabase,
+  outcomes,
+  prisma,
+  type Workspace,
+} from './helpers';
 import { AgreementsService } from '../../src/modules/commercial-governance/agreements/agreements.service';
 import { CommercialRulesService } from '../../src/modules/commercial-governance/commercial-rules/commercial-rules.service';
 
@@ -205,5 +212,224 @@ describe.skipIf(!hasTestDatabase)('Agreements and commercial rules against Postg
       });
       expect(after.testResults).toBeNull();
     }
+  });
+
+  describe('who may approve', () => {
+    const lastAudit = (objectId: string) =>
+      prisma.auditEvent.findFirstOrThrow({ where: { objectId }, orderBy: { createdAt: 'desc' } });
+
+    it('refuses everyone who wrote the agreement text, and lets the others approve', async () => {
+      const agreement = await agreementInReview();
+      const admin = await ws.member('ADMIN');
+      const version = await agreements.createVersion(
+        ws.tenantId,
+        agreement.id,
+        { terms: '10% share', effectiveFrom: '2027-01-01' },
+        ws.owner.id,
+      );
+      expect(version.contentEditorIds).toEqual([ws.owner.id]);
+      const edit = (by: string, at: number) =>
+        agreements.updateVersion(
+          ws.tenantId,
+          agreement.id,
+          version.id,
+          { version: at, terms: '12% share' },
+          by,
+        );
+      await edit(admin.id, 1);
+      const edited = await edit(admin.id, 2);
+      expect(edited.contentEditorIds).toEqual([ws.owner.id, admin.id]);
+
+      const approveAs = (by: string) =>
+        agreements.updateVersion(
+          ws.tenantId,
+          agreement.id,
+          version.id,
+          { version: 3, approvalStatus: 'APPROVED' },
+          by,
+        );
+      for (const editor of [ws.owner.id, admin.id]) {
+        await expect(approveAs(editor)).rejects.toMatchObject({
+          status: 403,
+          response: { reason: 'commercial.ownDraft' },
+        });
+      }
+      expect((await approveAs(ws.reviewer.id)).approvalStatus).toBe('APPROVED');
+      expect((await lastAudit(version.id)).after).not.toHaveProperty('soleApprover');
+    });
+
+    it('does not count running a test as writing the rule', async () => {
+      const { rule, version } = await ruleVersion();
+      const cases = [{ input: { amount: 2000 }, expectedResult: true }];
+      await rules.testVersion(ws.tenantId, rule.id, version.id, { cases }, ws.reviewer.id);
+      const approved = await approveRule(rule.id, version.id);
+      expect(approved).toMatchObject({
+        approvalStatus: 'APPROVED',
+        contentEditorIds: [ws.manager.id],
+      });
+    });
+
+    it('lets the only possible approver sign off their own draft, and records that', async () => {
+      const agreement = await agreementInReview();
+      const rule = await rules.create(
+        ws.tenantId,
+        { name: 'Rule', type: 'ELIGIBILITY' },
+        ws.owner.id,
+      );
+      const window = { effectiveFrom: '2027-01-01' };
+      const version = await agreements.createVersion(
+        ws.tenantId,
+        agreement.id,
+        window,
+        ws.owner.id,
+      );
+      const ruleDraft = await rules.createVersion(
+        ws.tenantId,
+        rule.id,
+        { ...window, definition },
+        ws.owner.id,
+      );
+      const approval = { version: 1, approvalStatus: 'APPROVED' as const };
+      const approveBoth = () =>
+        Promise.allSettled([
+          agreements.updateVersion(ws.tenantId, agreement.id, version.id, approval, ws.owner.id),
+          rules.updateVersion(ws.tenantId, rule.id, ruleDraft.id, approval, ws.owner.id),
+        ]);
+
+      expect(outcomes(await approveBoth()).fulfilled).toBe(0);
+      // The reviewer still belongs to the organization but can no longer sign in.
+      await prisma.user.update({ where: { id: ws.reviewer.id }, data: { status: 'DISABLED' } });
+      expect(outcomes(await approveBoth()).fulfilled).toBe(2);
+      for (const id of [version.id, ruleDraft.id]) {
+        expect((await lastAudit(id)).after).toMatchObject({ soleApprover: true });
+      }
+    });
+  });
+
+  it('closes an open-ended version the day before the one that follows it', async () => {
+    const agreement = await agreementInReview();
+    const open = (from: string) =>
+      agreements.createVersion(ws.tenantId, agreement.id, { effectiveFrom: from }, ws.manager.id);
+    const first = await open('2027-01-01');
+    await approve(agreement.id, first.id);
+    const second = await open('2028-01-01');
+    await approve(agreement.id, second.id);
+
+    const { versions, status } = await agreements.get(ws.tenantId, agreement.id);
+    expect(status).toBe('AMENDED');
+    expect(versions.map((v) => [v.versionNumber, v.effectiveTo])).toEqual([
+      [2, null],
+      [1, new Date('2027-12-31')],
+    ]);
+    expect(await auditActions(first.id)).toEqual([
+      'agreement_version_created',
+      'agreement_version_approved',
+      'agreement_version_closed',
+    ]);
+
+    // Starting before the open-ended one is still an overlap, and changes nothing.
+    const earlier = await open('2026-06-01');
+    await expect(approve(agreement.id, earlier.id)).rejects.toMatchObject({
+      response: { reason: 'commercial.datesOverlap' },
+    });
+    expect((await agreements.get(ws.tenantId, agreement.id)).versions[1]?.effectiveTo).toBeNull();
+  });
+
+  it('closes an open-ended rule version the same way', async () => {
+    const rule = await rules.create(
+      ws.tenantId,
+      { name: 'Rule', type: 'ELIGIBILITY' },
+      ws.manager.id,
+    );
+    const open = (from: string) =>
+      rules.createVersion(ws.tenantId, rule.id, { definition, effectiveFrom: from }, ws.manager.id);
+    const first = await open('2027-01-01');
+    await approveRule(rule.id, first.id);
+    await approveRule(rule.id, (await open('2027-07-01')).id);
+    expect(
+      await prisma.commercialRuleVersion.findUniqueOrThrow({ where: { id: first.id } }),
+    ).toMatchObject({ effectiveTo: new Date('2027-06-30'), version: 3 });
+    expect(await auditActions(first.id)).toContain('commercial_rule_version_closed');
+  });
+
+  it('numbers simultaneous drafts 1, 2, 3', async () => {
+    const agreement = await agreementInReview();
+    const rule = await rules.create(
+      ws.tenantId,
+      { name: 'Rule', type: 'ELIGIBILITY' },
+      ws.manager.id,
+    );
+    let drafts: Promise<{ versionNumber: number }[]>[] = [];
+    // Holding both parents makes all of them arrive before any can be numbered.
+    await prisma.$transaction(async (tx) => {
+      await tx.agreement.update({ where: { id: agreement.id }, data: { sourceRef: 'held' } });
+      await tx.commercialRule.update({ where: { id: rule.id }, data: { name: 'held' } });
+      const three = <T>(run: () => Promise<T>) => Promise.all([run(), run(), run()]);
+      drafts = [
+        three(() => draft(agreement.id)),
+        three(() =>
+          rules.createVersion(
+            ws.tenantId,
+            rule.id,
+            { definition, effectiveFrom: '2027-01-01' },
+            ws.manager.id,
+          ),
+        ),
+      ];
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    for (const created of await Promise.all(drafts)) {
+      expect(created.map((v) => v.versionNumber).sort()).toEqual([1, 2, 3]);
+    }
+  });
+
+  it('links a version only to an initiative of its own partnership, and says which', async () => {
+    const agreement = await agreementInReview();
+    const initiativeOf = (partnershipId: string) =>
+      prisma.initiative.create({
+        data: { ...ws.by, tenantId: ws.tenantId, partnershipId, objective: 'Launch bundle' },
+      });
+    const otherPartner = await prisma.partner.create({
+      data: { ...ws.by, tenantId: ws.tenantId, legalName: 'Other', displayName: 'Other' },
+    });
+    const otherPartnership = await prisma.partnership.create({
+      data: { ...ws.by, tenantId: ws.tenantId, partnerId: otherPartner.id },
+    });
+    const link = (initiativeId: string) =>
+      agreements.createVersion(
+        ws.tenantId,
+        agreement.id,
+        { effectiveFrom: '2027-01-01', initiativeId },
+        ws.manager.id,
+      );
+    await expect(link((await initiativeOf(otherPartnership.id)).id)).rejects.toMatchObject({
+      status: 422,
+      response: { reason: 'commercial.initiativeElsewhere' },
+    });
+    const own = await initiativeOf(ws.partnership.id);
+    const initiative = { id: own.id, objective: 'Launch bundle' };
+    expect(await link(own.id)).toMatchObject({ initiative });
+    await draft(agreement.id);
+    const { versions } = await agreements.get(ws.tenantId, agreement.id);
+    expect(versions.map((v) => v.initiative)).toEqual([null, initiative]);
+  });
+
+  it('keeps the reason given for a status change in the audit trail', async () => {
+    const agreement = await agreementInReview();
+    await agreements.update(
+      ws.tenantId,
+      agreement.id,
+      { version: 2, status: 'TERMINATED', transitionReason: ' Partner withdrew ' },
+      ws.manager.id,
+    );
+    const events = await prisma.auditEvent.findMany({
+      where: { objectId: agreement.id, action: 'agreement_status_changed' },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(events[0]?.after).not.toHaveProperty('transitionReason');
+    expect(events[1]?.after).toMatchObject({
+      status: 'TERMINATED',
+      transitionReason: 'Partner withdrew',
+    });
   });
 });
