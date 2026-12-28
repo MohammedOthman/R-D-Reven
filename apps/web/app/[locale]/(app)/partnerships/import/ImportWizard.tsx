@@ -291,7 +291,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
                 <input
                   id="import-file"
                   type="file"
-                  accept=".csv,text/csv"
+                  accept=".csv,.tsv,text/csv,text/tab-separated-values"
                   onChange={handleFileChange}
                   className="font-body text-ink file:bg-canvas file:text-ink w-full rounded-md border border-[var(--border-default)] px-3 py-2 text-sm file:me-3 file:rounded-md file:border file:border-[var(--border-default)] file:px-3 file:py-1.5"
                 />

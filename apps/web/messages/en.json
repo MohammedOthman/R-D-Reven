@@ -308,7 +308,7 @@
         "title": "Upload a CSV file",
         "description": "Up to 1,000 rows and 2 MB. The first row must name each column.",
         "fileLabel": "CSV file",
-        "fileHint": "Comma-separated, UTF-8 encoded.",
+        "fileHint": "Values separated by commas, semicolons or tabs, saved as UTF-8.",
         "uploadButton": "Upload",
         "uploading": "Uploading…"
       },

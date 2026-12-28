@@ -116,6 +116,10 @@ describe('partner and partnership forms', () => {
     expect(fields()).toEqual(['Alpha LLC', 'Alpha', 'Alpha segment', 'alpha.example']);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The buttons ignore clicks until the refreshed data is on the page.
+    await waitFor(() =>
+      expect(document.querySelectorAll('button[aria-disabled="true"]')).toHaveLength(0),
+    );
 
     openRow('Beta', /edit/i);
     expect(fields()).toEqual(['Beta LLC', 'Beta', 'Beta segment', 'beta.example']);
