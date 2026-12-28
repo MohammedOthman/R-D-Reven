@@ -1,6 +1,7 @@
 import createMiddleware from 'next-intl/middleware';
 import { NextRequest, NextResponse } from 'next/server';
 import { routing } from './src/i18n/routing';
+import { contentSecurityPolicy } from './src/lib/security-headers';
 import {
   ACCESS_TOKEN_COOKIE,
   REFRESH_TOKEN_COOKIE,
@@ -10,6 +11,22 @@ import {
 } from './src/lib/auth/silent-refresh';
 
 const intlMiddleware = createMiddleware(routing);
+
+/**
+ * Locale routing, plus a script policy with a nonce of its own for each page
+ * view. Next reads the nonce from the request's Content-Security-Policy header
+ * and puts it on every script it renders. That works only on pages rendered
+ * per request, as all of them are: a page that is ever prerendered needs the
+ * policy from next.config.ts instead, or its scripts will not run.
+ */
+function respond(request: NextRequest): NextResponse {
+  const policy = contentSecurityPolicy(crypto.randomUUID());
+  const headers = new Headers(request.headers);
+  headers.set('content-security-policy', policy);
+  const response = intlMiddleware(new NextRequest(request, { headers }));
+  response.headers.set('content-security-policy', policy);
+  return response;
+}
 
 // Set only on the separate pilot app: visitors with no session at all are
 // signed in as the shared pilot user instead of seeing the sign-in page.
@@ -37,10 +54,10 @@ export default async function proxy(request: NextRequest) {
   const isPublicHome =
     segments.length === 0 ||
     (segments.length === 1 && routing.locales.some((value) => value === segments[0]));
-  if (isPublicHome) return intlMiddleware(request);
+  if (isPublicHome) return respond(request);
   // Recovery itself must not bootstrap a session, otherwise an unavailable
   // API would cause a redirect loop instead of showing the retry action.
-  if (PILOT_AUTO_LOGIN && page === 'pilot-unavailable') return intlMiddleware(request);
+  if (PILOT_AUTO_LOGIN && page === 'pilot-unavailable') return respond(request);
   const pilotAccountPage =
     PILOT_AUTO_LOGIN &&
     [
@@ -61,7 +78,7 @@ export default async function proxy(request: NextRequest) {
       : undefined;
 
   if ((!pilotAccountPage && hasAccessToken) || (!refreshToken && !PILOT_AUTO_LOGIN)) {
-    return intlMiddleware(request);
+    return respond(request);
   }
 
   // In pilot mode, a refresh token that no longer works falls back to a
@@ -72,7 +89,7 @@ export default async function proxy(request: NextRequest) {
   if (!refreshed) {
     if (PILOT_AUTO_LOGIN)
       return NextResponse.redirect(new URL(`/${locale}/pilot-unavailable`, request.url));
-    return intlMiddleware(request);
+    return respond(request);
   }
 
   const requestWithFreshCookie = new NextRequest(request, {
@@ -81,7 +98,7 @@ export default async function proxy(request: NextRequest) {
 
   const response = pilotAccountPage
     ? NextResponse.redirect(new URL(`/${locale}/workspace`, request.url))
-    : intlMiddleware(requestWithFreshCookie);
+    : respond(requestWithFreshCookie);
   for (const cookie of refreshed.setCookieHeaders) {
     response.headers.append('set-cookie', cookie);
   }
