@@ -1,6 +1,10 @@
 'use client';
 
-import { useWorkspaceDate, useWorkspaceDay } from '@/src/components/WorkspaceFormat';
+import {
+  useWorkspaceDate,
+  useWorkspaceDay,
+  useWorkspaceTimezone,
+} from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -40,10 +44,13 @@ import { AddActionDialog, UpdateActionDialog } from '@/src/components/actions/Ac
 import { ActionList } from '@/src/components/actions/ActionList';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
 import { Fact, FactGrid } from '@/src/components/Fact';
+import { DialogOpener } from '@/src/components/DialogOpener';
 import { FormError } from '@/src/components/FormError';
+import { Parts } from '@/src/components/Parts';
 import { PersonSelect } from '@/src/components/PersonSelect';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
 import { dashboardAccess } from '@/src/lib/dashboard/visuals';
+import { tomorrowIn } from '@/src/lib/format/tomorrow';
 import { useRefresh } from '@/src/lib/use-refresh';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { MemberSummary } from '@/src/lib/members/types';
@@ -181,9 +188,9 @@ export function ReviewWorkspace({
           <div className="flex flex-wrap items-center gap-3">
             <StatusBadge label={t(`stage.${review.stage}`)} tone={STAGE_TONE[review.stage]} />
             {canEdit && (
-              <Button variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
+              <DialogOpener busy={busy} variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
                 {t('editButton')}
-              </Button>
+              </DialogOpener>
             )}
           </div>
 
@@ -216,20 +223,30 @@ export function ReviewWorkspace({
                 {t('availableTransitionsLabel')}
               </p>
               <div className="flex flex-wrap gap-2">
-                {nextStages.map((stage) => (
-                  <Button
-                    key={stage}
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    loading={busy}
-                    onClick={() =>
-                      stage === 'COMPLETED' ? setCompleteOpen(true) : handleSimpleTransition(stage)
-                    }
-                  >
-                    {t('moveTo', { stage: t(`stage.${stage}`) })}
-                  </Button>
-                ))}
+                {nextStages.map((stage) => {
+                  const label = t('moveTo', { stage: t(`stage.${stage}`) });
+                  return stage === 'COMPLETED' ? (
+                    <DialogOpener
+                      key={stage}
+                      busy={busy}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setCompleteOpen(true)}
+                    >
+                      {label}
+                    </DialogOpener>
+                  ) : (
+                    <Button
+                      key={stage}
+                      variant="secondary"
+                      size="sm"
+                      loading={busy}
+                      onClick={() => handleSimpleTransition(stage)}
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -243,9 +260,14 @@ export function ReviewWorkspace({
             <CardDescription>{t('notesDescription')}</CardDescription>
           </div>
           {canEdit && (
-            <Button size="sm" variant="secondary" onClick={() => setNotesOpen(true)}>
+            <DialogOpener
+              busy={busy}
+              size="sm"
+              variant="secondary"
+              onClick={() => setNotesOpen(true)}
+            >
               {t(review.notes ? 'editNotesButton' : 'addNotesButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col items-start gap-3">
@@ -253,7 +275,7 @@ export function ReviewWorkspace({
             <>
               <StatusBadge label={t(`notesClassification.${review.notesClassification}`)} />
               <p className="text-ink w-full text-sm break-words whitespace-pre-wrap">
-                {review.notes}
+                <bdi>{review.notes}</bdi>
               </p>
             </>
           ) : (
@@ -269,7 +291,8 @@ export function ReviewWorkspace({
             <CardDescription>{t('decisionsDescription')}</CardDescription>
           </div>
           {canEdit && (
-            <Button
+            <DialogOpener
+              busy={busy}
               size="sm"
               variant="secondary"
               onClick={() => setDecisionOpen(true)}
@@ -277,7 +300,7 @@ export function ReviewWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addDecisionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -291,31 +314,39 @@ export function ReviewWorkspace({
               >
                 {/* Never truncated: whoever approves this has to be able to read all of it. */}
                 <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1 break-words whitespace-pre-wrap">
-                  <p className="text-ink text-sm font-medium">{d.rationale}</p>
+                  <p className="text-ink text-sm font-medium">
+                    <bdi>{d.rationale}</bdi>
+                  </p>
                   {d.alternatives && (
                     <p className="text-muted-body text-xs">
-                      {t('alternativesLabel')}: {d.alternatives}
+                      {t('alternativesLabel')}: <bdi>{d.alternatives}</bdi>
                     </p>
                   )}
                   {d.impact && (
                     <p className="text-muted-body text-xs">
-                      {t('impactLabel')}: {d.impact}
+                      {t('impactLabel')}: <bdi>{d.impact}</bdi>
                     </p>
                   )}
                   <p className="text-muted-body text-xs">
-                    {d.type || t('untypedDecision')} · {memberName(d.deciderId)} ·{' '}
-                    {formatDay(d.effectiveDate)}
+                    <Parts
+                      items={[
+                        d.type || t('untypedDecision'),
+                        memberName(d.deciderId),
+                        formatDay(d.effectiveDate),
+                      ]}
+                    />
                   </p>
                   {d.approvedById && (
                     <p className="text-muted-body text-xs">
                       {t(d.status === 'REJECTED' ? 'rejectedByLabel' : 'approvedByLabel')}:{' '}
-                      {memberName(d.approvedById)}
-                      {d.decidedAt ? ` · ${formatDate(d.decidedAt)}` : ''}
+                      <Parts
+                        items={[memberName(d.approvedById), d.decidedAt && formatDate(d.decidedAt)]}
+                      />
                     </p>
                   )}
                   {d.approvalNote && (
                     <p className="text-muted-body text-xs">
-                      {t('approvalNoteLabel')}: {d.approvalNote}
+                      {t('approvalNoteLabel')}: <bdi>{d.approvalNote}</bdi>
                     </p>
                   )}
                   {canApprove &&
@@ -331,22 +362,22 @@ export function ReviewWorkspace({
                   />
                   {mayRule(d) && (
                     <>
-                      <Button
+                      <DialogOpener
+                        busy={busy}
                         variant="ghost"
                         size="sm"
-                        loading={busy}
                         onClick={() => setRuling({ id: d.id, status: 'APPROVED' })}
                       >
                         {t('approveButton')}
-                      </Button>
-                      <Button
+                      </DialogOpener>
+                      <DialogOpener
+                        busy={busy}
                         variant="ghost"
                         size="sm"
-                        loading={busy}
                         onClick={() => setRuling({ id: d.id, status: 'REJECTED' })}
                       >
                         {t('rejectButton')}
-                      </Button>
+                      </DialogOpener>
                     </>
                   )}
                 </div>
@@ -363,7 +394,8 @@ export function ReviewWorkspace({
             <CardDescription>{t('followupsDescription')}</CardDescription>
           </div>
           {canEdit && (
-            <Button
+            <DialogOpener
+              busy={busy}
               size="sm"
               variant="secondary"
               onClick={() => setActionOpen(true)}
@@ -371,7 +403,7 @@ export function ReviewWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addActionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -381,6 +413,7 @@ export function ReviewWorkspace({
             memberName={memberName}
             canWrite={canWrite}
             parentClosed={closed}
+            busy={busy}
             onUpdate={(action) => setEditingActionId(action.id)}
           />
         </CardContent>
@@ -499,6 +532,7 @@ function CompleteReviewDialog({
 }) {
   const t = useTranslations('reviews');
   const apiErrorMessage = useApiErrorMessage();
+  const timezone = useWorkspaceTimezone();
   const [nextReviewAt, setNextReviewAt] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -549,6 +583,7 @@ function CompleteReviewDialog({
             <DateInput
               id="review-next"
               required
+              min={tomorrowIn(timezone)}
               value={nextReviewAt}
               onChange={(e) => setNextReviewAt(e.target.value)}
             />

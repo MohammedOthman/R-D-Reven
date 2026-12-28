@@ -165,7 +165,7 @@ export function ReviewNotesDialog(props: Props) {
       {...props}
       title={t('notesDialogTitle')}
       description={t('notesDialogDescription')}
-      fields={() => ({ notes: notes.trim(), notesClassification })}
+      fields={() => ({ notes: notes.trim() || null, notesClassification })}
     >
       <FormField id="review-notes" label={t('notesLabel')}>
         <Textarea

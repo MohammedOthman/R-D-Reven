@@ -31,6 +31,7 @@ import { createOutcome } from '@/src/lib/outcomes/client';
 import { FormError } from '@/src/components/FormError';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
 import { formatAmount } from '@/src/lib/format/amount';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -66,7 +67,7 @@ export function EvidenceOutcomesContent({
   currentRole: MembershipRole;
 }) {
   const t = useTranslations('evidenceOutcomes');
-  const tCommon = useTranslations('common');
+  const paging = useTablePaging();
   const locale = useLocale();
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
@@ -100,7 +101,8 @@ export function EvidenceOutcomesContent({
     {
       key: 'value',
       header: t('valueHeader'),
-      render: (o) => (o.value === null ? '—' : `${formatAmount(o.value, locale)} ${o.unit ?? ''}`),
+      render: (o) =>
+        o.value === null ? '—' : <bdi>{`${formatAmount(o.value, locale)} ${o.unit ?? ''}`}</bdi>,
     },
     {
       key: 'status',
@@ -132,8 +134,7 @@ export function EvidenceOutcomesContent({
         onRowClick={(o) => router.push(`/evidence-outcomes/${o.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
-        pageSize={50}
-        showMoreLabel={(remaining) => tCommon('showMore', { remaining })}
+        {...paging}
       />
 
       {canWrite && formOpen && (

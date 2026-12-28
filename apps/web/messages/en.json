@@ -932,7 +932,43 @@
     "forbidden": {
       "title": "Owner or admin access required",
       "description": "Ask an owner or admin of this organization if you need access to members and invitations."
-    }
+    },
+    "memberLeft": "{name} (no longer active)",
+    "roleOf": "Role for {name}",
+    "removeAction": "Remove",
+    "invitationPending": "Waiting for a reply",
+    "invitationExpired": "Expired",
+    "invitationExpiresOn": "Expires {date}",
+    "invitationExpiredHint": "Send a new invitation to try again.",
+    "emailInvalidError": "Enter a valid email address, such as name@company.com.",
+    "suspendConfirm": {
+      "title": "Suspend {name}?",
+      "description": "They lose access to this organization right away. You can reactivate them at any time.",
+      "confirm": "Suspend member"
+    },
+    "removeConfirm": {
+      "title": "Remove {name}?",
+      "description": "They lose access right away and leave this list. Records they worked on keep their name. To bring them back, invite them again.",
+      "confirm": "Remove member"
+    },
+    "revokeConfirm": {
+      "title": "Revoke this invitation?",
+      "description": "The invitation link for {email} stops working. To invite them later, send a new invitation.",
+      "confirm": "Revoke invitation"
+    },
+    "inviteLink": {
+      "title": "Share this invitation link",
+      "description": "Email is not set up here, so nothing was sent to {email}. Send them this link privately: anyone who has it can join with this invitation.",
+      "label": "Invitation link",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "copyFailed": "The link could not be copied. It is selected, so you can copy it yourself."
+    },
+    "restored": {
+      "title": "Member restored",
+      "description": "{email} was a member before, so they are back in this organization now with the {role} role. They can sign in with their existing account."
+    },
+    "done": "Done"
   },
   "ecosystem": {
     "eyebrow": "Ecosystem",

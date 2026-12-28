@@ -46,7 +46,9 @@ import {
 } from '@/src/lib/evidence/client';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
 import { Fact, FactGrid } from '@/src/components/Fact';
+import { DialogOpener } from '@/src/components/DialogOpener';
 import { FormError } from '@/src/components/FormError';
+import { Parts } from '@/src/components/Parts';
 import { PersonSelect } from '@/src/components/PersonSelect';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
 import { formatAmount } from '@/src/lib/format/amount';
@@ -184,8 +186,12 @@ export function OutcomeWorkspace({
             <Fact label={t('periodLabel')}>{outcome.period ?? '—'}</Fact>
             {verifiedById && (
               <Fact label={t('verifiedByLabel')}>
-                {memberName(verifiedById)}
-                {outcome.verifiedAt ? ` · ${formatDate(outcome.verifiedAt)}` : ''}
+                <Parts
+                  items={[
+                    memberName(verifiedById),
+                    outcome.verifiedAt && formatDate(outcome.verifiedAt),
+                  ]}
+                />
               </Fact>
             )}
             {(!verifiedById || verifiedById !== outcome.verifierId) && (
@@ -195,18 +201,18 @@ export function OutcomeWorkspace({
 
           {outcome.rejectionReason && (
             <p className="text-status-alert text-sm">
-              {t('rejectionReasonPrefix')} {outcome.rejectionReason}
+              {t('rejectionReasonPrefix')} <bdi>{outcome.rejectionReason}</bdi>
             </p>
           )}
           {outcome.verifierDisposition && outcome.status === 'VERIFICATION_REQUIRED' && (
             <p className="text-status-caution text-sm">
-              {t('verifierDispositionPrefix')} {outcome.verifierDisposition}
+              {t('verifierDispositionPrefix')} <bdi>{outcome.verifierDisposition}</bdi>
             </p>
           )}
 
           {outcome.verifierDisposition && outcome.status === 'VERIFIED' && (
             <p className="text-muted-body text-sm">
-              {t('verifierNotePrefix')} {outcome.verifierDisposition}
+              {t('verifierNotePrefix')} <bdi>{outcome.verifierDisposition}</bdi>
             </p>
           )}
           {outcome.status === 'SUBMITTED' && mayVerify && involved && (
@@ -220,54 +226,54 @@ export function OutcomeWorkspace({
               </p>
               <div className="flex flex-wrap gap-2">
                 {outcome.status === 'SUBMITTED' && canSubmit && (
-                  <Button
+                  <DialogOpener
+                    busy={refreshing}
                     variant="secondary"
                     size="sm"
-                    loading={refreshing}
                     onClick={() => setSubmitOpen(true)}
                   >
                     {t('changeVerifierButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('SUBMITTED') && canSubmit && (
-                  <Button
+                  <DialogOpener
+                    busy={refreshing}
                     variant="secondary"
                     size="sm"
-                    loading={refreshing}
                     onClick={() => setSubmitOpen(true)}
                   >
                     {t('submitButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('VERIFIED') && canVerify && (
-                  <Button
+                  <DialogOpener
+                    busy={refreshing}
                     variant="secondary"
                     size="sm"
-                    loading={refreshing}
                     onClick={() => setVerifyOpen(true)}
                   >
                     {t('verifyButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('REJECTED') && canVerify && (
-                  <Button
+                  <DialogOpener
+                    busy={refreshing}
                     variant="secondary"
                     size="sm"
-                    loading={refreshing}
                     onClick={() => setRejectOpen(true)}
                   >
                     {t('rejectButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('VERIFICATION_REQUIRED') && canVerify && (
-                  <Button
+                  <DialogOpener
+                    busy={refreshing}
                     variant="secondary"
                     size="sm"
-                    loading={refreshing}
                     onClick={() => setRequestMoreOpen(true)}
                   >
                     {t('requestMoreEvidenceButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
               </div>
             </div>
@@ -284,7 +290,8 @@ export function OutcomeWorkspace({
             <CardDescription>{t('contributionsDescription')}</CardDescription>
           </div>
           {canAddProof && (
-            <Button
+            <DialogOpener
+              busy={refreshing}
               size="sm"
               variant="secondary"
               onClick={() => setContributionOpen(true)}
@@ -292,7 +299,7 @@ export function OutcomeWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addContributionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -305,11 +312,17 @@ export function OutcomeWorkspace({
                 className="rounded-md border border-[var(--border-default)] px-3 py-2"
               >
                 <p className="text-ink text-sm font-medium break-words whitespace-pre-wrap">
-                  {c.narrative}
+                  <bdi>{c.narrative}</bdi>
                 </p>
                 <p className="text-muted-body text-xs break-words">
-                  {c.type} · {memberName(c.actorId)} · {formatDay(c.observedAt)} ·{' '}
-                  {t(`classification.${c.classification}`)}
+                  <Parts
+                    items={[
+                      c.type,
+                      memberName(c.actorId),
+                      formatDay(c.observedAt),
+                      t(`classification.${c.classification}`),
+                    ]}
+                  />
                 </p>
               </div>
             ))
@@ -324,7 +337,8 @@ export function OutcomeWorkspace({
             <CardDescription>{t('evidenceDescription')}</CardDescription>
           </div>
           {canAddProof && (
-            <Button
+            <DialogOpener
+              busy={refreshing}
               size="sm"
               variant="secondary"
               onClick={() => setEvidenceOpen(true)}
@@ -332,7 +346,7 @@ export function OutcomeWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addEvidenceButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -947,10 +961,17 @@ function EvidenceRow({
     <div className="rounded-md border border-[var(--border-default)] px-3 py-2">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className="text-ink text-sm font-medium break-words">{evidence.source}</p>
+          <p className="text-ink text-sm font-medium break-words">
+            <bdi>{evidence.source}</bdi>
+          </p>
           <p className="text-muted-body text-xs break-words">
-            {t(`classification.${evidence.classification}`)} · {formatDay(evidence.observedAt)}
-            {evidence.fileName ? ` · ${evidence.fileName}` : ''}
+            <Parts
+              items={[
+                t(`classification.${evidence.classification}`),
+                formatDay(evidence.observedAt),
+                evidence.fileName,
+              ]}
+            />
           </p>
           {replacement && (
             <p className="text-muted-body text-xs break-words">
@@ -985,9 +1006,9 @@ function EvidenceRow({
             </a>
           )}
           {canWrite && !replacement && (
-            <Button type="button" variant="ghost" size="sm" onClick={onReplace}>
+            <DialogOpener busy={refreshing} variant="ghost" size="sm" onClick={onReplace}>
               {t('replaceButton')}
-            </Button>
+            </DialogOpener>
           )}
           {canWrite && !replacement && !evidence.storageKey && (
             <label className="text-muted-body focus-within:ring-accent relative flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-3 text-sm focus-within:ring-2 hover:underline">

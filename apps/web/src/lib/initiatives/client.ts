@@ -73,8 +73,8 @@ export function updateMilestone(
     version: number;
     title?: string;
     targetDate?: string;
-    ownerId?: string;
-    completionRule?: string;
+    ownerId?: string | null;
+    completionRule?: string | null;
     completed?: boolean;
   },
 ) {

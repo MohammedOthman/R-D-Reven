@@ -39,7 +39,9 @@ import { AddActionDialog, UpdateActionDialog } from '@/src/components/actions/Ac
 import { ActionList } from '@/src/components/actions/ActionList';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
 import { Fact, FactGrid } from '@/src/components/Fact';
+import { DialogOpener } from '@/src/components/DialogOpener';
 import { FormError } from '@/src/components/FormError';
+import { Parts } from '@/src/components/Parts';
 import { PersonSelect } from '@/src/components/PersonSelect';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
 import { useRefresh } from '@/src/lib/use-refresh';
@@ -183,9 +185,9 @@ export function InitiativeWorkspace({
               />
             )}
             {canEdit && (
-              <Button variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
+              <DialogOpener busy={busy} variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
                 {t('editButton')}
-              </Button>
+              </DialogOpener>
             )}
           </div>
 
@@ -235,24 +237,32 @@ export function InitiativeWorkspace({
                 {t('availableTransitionsLabel')}
               </p>
               <div className="flex flex-wrap gap-2">
-                {nextStages.map((stage) => (
-                  <Button
-                    key={stage}
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    loading={busy}
-                    onClick={() =>
-                      stage === 'COMPLETED'
-                        ? setCompleteOpen(true)
-                        : stage === 'CANCELLED'
-                          ? setCancelOpen(true)
-                          : handleSimpleTransition(stage)
-                    }
-                  >
-                    {t('moveTo', { stage: t(`stage.${stage}`) })}
-                  </Button>
-                ))}
+                {nextStages.map((stage) => {
+                  const label = t('moveTo', { stage: t(`stage.${stage}`) });
+                  return stage === 'COMPLETED' || stage === 'CANCELLED' ? (
+                    <DialogOpener
+                      key={stage}
+                      busy={busy}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        stage === 'COMPLETED' ? setCompleteOpen(true) : setCancelOpen(true)
+                      }
+                    >
+                      {label}
+                    </DialogOpener>
+                  ) : (
+                    <Button
+                      key={stage}
+                      variant="secondary"
+                      size="sm"
+                      loading={busy}
+                      onClick={() => handleSimpleTransition(stage)}
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -266,7 +276,8 @@ export function InitiativeWorkspace({
             <CardDescription>{t('milestonesDescription')}</CardDescription>
           </div>
           {canEdit && (
-            <Button
+            <DialogOpener
+              busy={busy}
               size="sm"
               variant="secondary"
               onClick={() => setMilestoneOpen(true)}
@@ -274,7 +285,7 @@ export function InitiativeWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addMilestoneButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -293,11 +304,11 @@ export function InitiativeWorkspace({
                     {m.title}
                   </p>
                   <p className="text-muted-body text-xs">
-                    {formatDay(m.targetDate)} · {memberName(m.ownerId)}
+                    <Parts items={[formatDay(m.targetDate), memberName(m.ownerId)]} />
                   </p>
                   {m.completionRule && (
                     <p className="text-muted-body text-xs whitespace-pre-wrap">
-                      {t('completionRuleLabel')}: {m.completionRule}
+                      {t('completionRuleLabel')}: <bdi>{m.completionRule}</bdi>
                     </p>
                   )}
                 </div>
@@ -335,7 +346,8 @@ export function InitiativeWorkspace({
             <CardDescription>{t('actionsDescription')}</CardDescription>
           </div>
           {canEdit && (
-            <Button
+            <DialogOpener
+              busy={busy}
               size="sm"
               variant="secondary"
               onClick={() => setActionOpen(true)}
@@ -343,7 +355,7 @@ export function InitiativeWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addActionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -353,6 +365,7 @@ export function InitiativeWorkspace({
             memberName={memberName}
             canWrite={canWrite}
             parentClosed={closed}
+            busy={busy}
             onUpdate={(action) => setEditingActionId(action.id)}
           />
         </CardContent>

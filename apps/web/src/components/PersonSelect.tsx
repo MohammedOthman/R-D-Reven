@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@revn/ui';
-import { activeMembers, type MemberSummary } from '@/src/lib/members/types';
+import { pickableMembers, type MemberSummary } from '@/src/lib/members/types';
+import { useMemberLabel } from '@/src/lib/members/use-member-label';
 
 const NONE = '__none__';
 
@@ -27,8 +28,7 @@ export function PersonSelect({
   'aria-describedby'?: string;
 }) {
   const [saved] = useState(value);
-  const active = activeMembers(members);
-  const former = members.filter((m) => m.id === saved && !active.includes(m));
+  const memberLabel = useMemberLabel();
 
   return (
     <Select value={value ?? NONE} onValueChange={(next) => onChange(next === NONE ? null : next)}>
@@ -37,9 +37,9 @@ export function PersonSelect({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={NONE}>{emptyLabel}</SelectItem>
-        {[...active, ...former].map((m) => (
+        {pickableMembers(members, saved).map((m) => (
           <SelectItem key={m.id} value={m.id}>
-            {m.name}
+            {memberLabel(m)}
           </SelectItem>
         ))}
       </SelectContent>

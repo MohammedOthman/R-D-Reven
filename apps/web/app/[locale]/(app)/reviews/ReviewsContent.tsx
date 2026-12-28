@@ -34,6 +34,7 @@ import { FormError } from '@/src/components/FormError';
 import { PeoplePicker } from '@/src/components/PeoplePicker';
 import { PersonSelect } from '@/src/components/PersonSelect';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -68,7 +69,7 @@ export function ReviewsContent({
 }) {
   const formatDay = useWorkspaceDay();
   const t = useTranslations('reviews');
-  const tCommon = useTranslations('common');
+  const paging = useTablePaging();
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
   const [formOpen, setFormOpen] = useState(false);
@@ -134,8 +135,7 @@ export function ReviewsContent({
         onRowClick={(r) => router.push(`/reviews/${r.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
-        pageSize={50}
-        showMoreLabel={(remaining) => tCommon('showMore', { remaining })}
+        {...paging}
       />
 
       {canWrite && formOpen && (

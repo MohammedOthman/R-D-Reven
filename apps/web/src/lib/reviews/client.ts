@@ -29,7 +29,7 @@ export function updateReview(
     period?: string | null;
     ownerId?: string | null;
     participantUserIds?: string[];
-    notes?: string;
+    notes?: string | null;
     notesClassification?: ReviewNotesClassification;
     nextReviewAt?: string;
   },

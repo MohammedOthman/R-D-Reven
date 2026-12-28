@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createTranslator } from 'next-intl';
 import en from '../messages/en.json';
 import ar from '../messages/ar.json';
+import { tomorrowIn } from '@/src/lib/format/tomorrow';
 import { formatAmount } from '@/src/lib/format/amount';
 
 const NAMESPACES = [
@@ -66,5 +67,14 @@ describe('formatAmount', () => {
   it('uses the reader’s number format, and leaves text alone', () => {
     expect(formatAmount('1250', 'ar')).toBe(new Intl.NumberFormat('ar').format(1250));
     expect(formatAmount('about ten', 'en')).toBe('about ten');
+  });
+});
+
+describe('tomorrowIn', () => {
+  it('follows the organization’s calendar, not the reader’s', () => {
+    const now = new Date('2026-12-31T22:00:00Z');
+    expect(tomorrowIn('Asia/Riyadh', now)).toBe('2027-01-02');
+    expect(tomorrowIn('America/New_York', now)).toBe('2027-01-01');
+    expect(tomorrowIn('not/a-zone', now)).toBe('2027-01-01');
   });
 });

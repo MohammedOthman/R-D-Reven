@@ -33,6 +33,7 @@ import { createInitiative } from '@/src/lib/initiatives/client';
 import { FormError } from '@/src/components/FormError';
 import { PersonSelect } from '@/src/components/PersonSelect';
 import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -81,7 +82,7 @@ export function InitiativesContent({
 }) {
   const formatDay = useWorkspaceDay();
   const t = useTranslations('initiatives');
-  const tCommon = useTranslations('common');
+  const paging = useTablePaging();
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
   const canExport = EXPORT_ROLES.includes(currentRole);
@@ -173,8 +174,7 @@ export function InitiativesContent({
         onRowClick={(i) => router.push(`/initiatives/${i.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
-        pageSize={50}
-        showMoreLabel={(remaining) => tCommon('showMore', { remaining })}
+        {...paging}
       />
 
       {canWrite && formOpen && (

@@ -70,11 +70,11 @@ export function ReviewSnapshot({
                     prefetch={false}
                     className="text-accent-deep font-medium underline-offset-4 hover:underline"
                   >
-                    {initiative.objective || t('snapshotUntitledInitiative')}
+                    <bdi>{initiative.objective || t('snapshotUntitledInitiative')}</bdi>
                   </Link>
                 ) : (
                   <span className="text-ink font-medium">
-                    {initiative.objective || t('snapshotUntitledInitiative')}
+                    <bdi>{initiative.objective || t('snapshotUntitledInitiative')}</bdi>
                   </span>
                 )}
                 <span className="text-muted-body">

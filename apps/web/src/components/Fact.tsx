@@ -7,7 +7,10 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
       <dt className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
         {label}
       </dt>
-      <dd className="text-ink break-words whitespace-pre-wrap">{children}</dd>
+      {/* Isolated so that English text keeps its order and punctuation on an Arabic page. */}
+      <dd className="text-ink break-words whitespace-pre-wrap">
+        <bdi>{children}</bdi>
+      </dd>
     </div>
   );
 }

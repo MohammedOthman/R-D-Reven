@@ -35,9 +35,9 @@ export function updateOutcome(
     rejectionReason?: string;
     type?: string;
     claimedResult?: string;
-    value?: string;
-    unit?: string;
-    period?: string;
+    value?: string | null;
+    unit?: string | null;
+    period?: string | null;
   },
 ) {
   return apiFetch<{ outcome: Outcome }>(`/tenants/${tenantId}/outcomes/${outcomeId}`, {

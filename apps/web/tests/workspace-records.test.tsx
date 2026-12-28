@@ -9,6 +9,7 @@ import { InitiativesContent } from '@/app/[locale]/(app)/initiatives/Initiatives
 import { ReviewWorkspace } from '@/app/[locale]/(app)/reviews/[reviewId]/ReviewWorkspace';
 import { ReviewsContent } from '@/app/[locale]/(app)/reviews/ReviewsContent';
 import { OutcomeWorkspace } from '@/app/[locale]/(app)/evidence-outcomes/[outcomeId]/OutcomeWorkspace';
+import { tomorrowIn } from '@/src/lib/format/tomorrow';
 import { ApiError } from '@/src/lib/api/error';
 import type { Action } from '@/src/lib/actions/types';
 import type { Decision } from '@/src/lib/decisions/types';
@@ -115,6 +116,9 @@ const nativeSelect = (label: string | RegExp) =>
   dialog().getByLabelText(label).parentElement!.querySelector('select')!;
 const optionsOf = (label: string | RegExp) =>
   [...nativeSelect(label).options].map((option) => option.textContent).filter(Boolean);
+/** Lines are split into isolated parts, so match what the whole line reads. */
+const line = (text: string) =>
+  screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === text);
 /** The value next to a label in a list of facts. */
 const fact = (label: string) =>
   screen.getByText(label, { selector: 'dt' }).nextElementSibling!.textContent;
@@ -224,6 +228,28 @@ describe('initiative page', () => {
     });
   });
 
+  it('ignores openers while refreshing, without disabling them, so focus can return', async () => {
+    api.updateInitiative.mockResolvedValue({});
+    show(ui());
+    click('Mark as Blocked');
+    await waitFor(() => expect(refresh.pending).toBe(true));
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    expect(edit).toHaveAttribute('aria-disabled', 'true');
+    expect(edit).toBeEnabled();
+    fireEvent.click(edit);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    refresh.arrive();
+    await waitFor(() => expect(edit).not.toHaveAttribute('aria-disabled'));
+    fireEvent.click(edit);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('isolates an English name from the date beside it on an Arabic page', () => {
+    show(ui({ actions: [action({ dueDate: '2027-01-04T00:00:00Z' })] }), 'ar');
+    const name = screen.getByText('Mona Manager', { selector: 'bdi' });
+    expect(name.nextElementSibling?.tagName).toBe('BDI');
+  });
+
   it('starts an open edit form again when newer data arrives', () => {
     const { rerender } = show(ui());
     click('Edit');
@@ -235,12 +261,12 @@ describe('initiative page', () => {
     show(ui());
     expect(fact('Owner')).toBe('Lena Left');
     click('Edit');
-    expect(optionsOf('Owner')).toContain('Lena Left');
+    expect(optionsOf('Owner')).toContain('Lena Left (no longer active)');
     expect(nativeSelect('Owner')).toHaveValue('lena');
     cleanup();
     show(ui({ ownerId: 'olga' }));
     click('Edit');
-    expect(optionsOf('Owner')).not.toContain('Lena Left');
+    expect(optionsOf('Owner')).not.toContain('Lena Left (no longer active)');
   });
 
   it.each(['COMPLETED', 'CANCELLED'] as const)(
@@ -289,7 +315,7 @@ describe('initiative page', () => {
     expect(fact('Remaining open actions')).toBe('Leave remaining actions open');
     expect(fact('Reason for completing with a blocked action')).toBe('Legal will follow up');
     expect(fact('Reason for the last stage change')).toBe('Budget ended');
-    expect(screen.getByText('Completion rule: Both sides signed')).toBeInTheDocument();
+    expect(line('Completion rule: Both sides signed')).toBeInTheDocument();
   });
 
   it('shows the success measure as fields, whatever shape it was saved in', () => {
@@ -441,8 +467,8 @@ describe('review page', () => {
         ],
       }),
     );
-    expect(screen.getByText('Approved by: Lena Left · Jan 12, 2027')).toBeInTheDocument();
-    expect(screen.getByText('Note: Within budget')).toBeInTheDocument();
+    expect(line('Approved by: Lena Left · Jan 12, 2027')).toBeInTheDocument();
+    expect(line('Note: Within budget')).toBeInTheDocument();
   });
 
   it('saves notes with their classification', async () => {
@@ -472,8 +498,8 @@ describe('review page', () => {
     show(ui());
     expect(fact('Participants')).toBe('Mona Manager and Lena Left');
     click('Edit');
-    expect(dialog().getByLabelText('Lena Left')).toBeChecked();
-    fireEvent.click(dialog().getByLabelText('Lena Left'));
+    expect(dialog().getByLabelText(/^Lena Left/)).toBeChecked();
+    fireEvent.click(dialog().getByLabelText(/^Lena Left/));
     fireEvent.click(dialog().getByLabelText('Adam Admin'));
     fireEvent.change(dialog().getByLabelText(/^Period/), { target: { value: '' } });
     click('Save');
@@ -501,6 +527,10 @@ describe('review page', () => {
     click('Move to Completed');
     expect(dialog().getByText('1 decision still needs approval')).toBeInTheDocument();
     expect(dialog().getByText('2 follow-up actions are still open')).toBeInTheDocument();
+    expect(dialog().getByLabelText('Next review')).toHaveAttribute(
+      'min',
+      tomorrowIn('Asia/Riyadh'),
+    );
   });
 
   it('shows progress at review time in words, with links', () => {
@@ -545,7 +575,7 @@ describe('review page', () => {
       />,
     );
     click('New review');
-    expect(dialog().queryByLabelText('Lena Left')).toBeNull();
+    expect(dialog().queryByLabelText(/^Lena Left/)).toBeNull();
     fireEvent.change(nativeSelect('Partnership'), { target: { value: 's1' } });
     fireEvent.change(dialog().getByLabelText('Scheduled for'), { target: { value: '2027-04-01' } });
     fireEvent.click(dialog().getByLabelText('Mona Manager'));
@@ -748,8 +778,8 @@ describe('outcome page', () => {
     ] as Outcome['contributions'];
     show(ui({ contributions }));
     const text = screen.getByText(/First line[\s\S]*Last words/);
-    expect(text).not.toHaveClass('truncate');
-    expect(screen.getByText(/Referral · Lena Left · Jan 1, 2027 · Shareable/)).toBeInTheDocument();
+    expect(text.closest('.truncate')).toBeNull();
+    expect(line('Referral · Lena Left · Jan 1, 2027 · Shareable')).toBeInTheDocument();
     expect(fact('Value')).toBe('1,250,000.5 SAR');
   });
 });
