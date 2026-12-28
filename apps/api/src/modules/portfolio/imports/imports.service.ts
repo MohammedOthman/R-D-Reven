@@ -1,3 +1,4 @@
+import { maxLength } from 'class-validator';
 import {
   ConflictException,
   Injectable,
@@ -6,7 +7,13 @@ import {
   UnprocessableEntityException,
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
-import { Prisma, prisma, type ImportBatch, type ImportRowDisposition } from '@revn/db';
+import {
+  Prisma,
+  prisma,
+  type ImportBatch,
+  type ImportRowDisposition,
+  type Partnership,
+} from '@revn/db';
 import { parseCsv } from './imports.csv';
 import {
   ALLOWED_IMPORT_MIME_TYPES,
@@ -16,6 +23,11 @@ import {
 } from './imports.constants';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 import { toReimportableCsv } from '../../../common/csv';
+import { normalizeDomain } from '../../../common/domain';
+import { withReason, type ReasonParams } from '../../../common/reason';
+import { FIELD_LIMITS } from '../field-limits';
+import { findTakenName, partnerNameKey } from '../partners/partner-name';
+import { normalizeDomains } from '../partners/partners.service';
 
 interface UploadedFile {
   filename: string;
@@ -23,25 +35,43 @@ interface UploadedFile {
   buffer: Buffer;
 }
 
+/** Why a row was matched, skipped or rejected: the English sentence, and its id for the web app to translate. */
+interface RowReason {
+  message: string;
+  reason: string;
+  params?: ReasonParams;
+}
+
 interface EvaluatedRow {
   id: string;
   disposition: ImportRowDisposition;
-  matchReason?: string;
-  rejectReason?: string;
+  why?: RowReason;
   matchedPartnerId?: string;
 }
 
-function normalizeName(value: string): string {
-  return value.trim().toLowerCase();
+/** The columns that hold a row's reason. Null, not undefined: a remapped row must lose its old one. */
+function reasonColumns(disposition: ImportRowDisposition, why?: RowReason) {
+  const rejected = disposition === 'REJECT';
+  return {
+    matchReason: rejected ? null : (why?.message ?? null),
+    rejectReason: rejected ? (why?.message ?? null) : null,
+    reasonCode: why?.reason ?? null,
+    reasonParams: why?.params ?? Prisma.DbNull,
+  };
 }
 
 function extractDomains(raw?: string): string[] {
-  if (!raw) return [];
-  return raw
-    .split(',')
-    .map((d) => d.trim().toLowerCase())
-    .filter(Boolean);
+  return raw ? normalizeDomains(raw.split(/[,;]/)) : [];
 }
+
+const FIELD_LABELS: Record<keyof typeof FIELD_LIMITS, string> = {
+  legalName: 'legal name',
+  displayName: 'display name',
+  segment: 'segment',
+  motion: 'motion',
+  objective: 'objective',
+  cadence: 'cadence',
+};
 
 function fieldGetter(rawData: unknown, mapping: ImportFieldMapping) {
   const data = (rawData ?? {}) as Record<string, string>;
@@ -52,6 +82,27 @@ function fieldGetter(rawData: unknown, mapping: ImportFieldMapping) {
     const trimmed = typeof value === 'string' ? value.trim() : undefined;
     return trimmed || undefined;
   };
+}
+
+type RowGetter = ReturnType<typeof fieldGetter>;
+
+/** The same required name and lengths the manual forms ask for. */
+function invalidField(get: RowGetter): RowReason | undefined {
+  if (!get('legalName')) {
+    return withReason('portfolio.importNameMissing', 'Legal name is required.');
+  }
+  for (const field of Object.keys(FIELD_LIMITS) as (keyof typeof FIELD_LIMITS)[]) {
+    const limit = FIELD_LIMITS[field];
+    const value = get(field);
+    if (value && !maxLength(value, limit)) {
+      return withReason(
+        'portfolio.importFieldTooLong',
+        `The ${FIELD_LABELS[field]} is longer than ${limit} characters.`,
+        { field, limit },
+      );
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -70,10 +121,16 @@ function evaluateRows(
   evaluated: EvaluatedRow[];
   counts: Record<ImportRowDisposition, number>;
 } {
-  const existingByName = new Map(existingPartners.map((p) => [normalizeName(p.legalName), p]));
+  // Partners that shared a name before names were compared loosely still
+  // exist, so the exact spelling is tried first.
+  const existingByExactName = new Map(existingPartners.map((p) => [p.legalName, p]));
+  const existingByName = new Map(existingPartners.map((p) => [partnerNameKey(p.legalName), p]));
   const existingByDomain = new Map<string, { id: string; legalName: string }>();
   for (const partner of existingPartners) {
-    for (const domain of partner.domains) existingByDomain.set(domain.toLowerCase(), partner);
+    for (const domain of partner.domains) {
+      const normalized = normalizeDomain(domain);
+      if (normalized) existingByDomain.set(normalized, partner);
+    }
   }
 
   const seenInBatch = new Map<string, number>();
@@ -88,50 +145,57 @@ function evaluateRows(
 
   for (const row of rows) {
     const get = fieldGetter(row.rawData, mapping);
-    const legalName = get('legalName');
-    const domains = extractDomains(get('domains'));
-
+    const invalid = invalidField(get);
     let result: EvaluatedRow;
 
-    if (!legalName) {
-      result = { id: row.id, disposition: 'REJECT', rejectReason: 'Legal name is required.' };
-    } else if (legalName.length > 200) {
-      result = {
-        id: row.id,
-        disposition: 'REJECT',
-        rejectReason: 'Legal name exceeds 200 characters.',
-      };
+    if (invalid) {
+      result = { id: row.id, disposition: 'REJECT', why: invalid };
     } else {
-      const normalized = normalizeName(legalName);
-      const existingMatch = existingByName.get(normalized);
-      const duplicateRowNumber = seenInBatch.get(normalized);
+      const legalName = get('legalName')!;
+      const key = partnerNameKey(legalName);
+      const existingMatch = existingByExactName.get(legalName) ?? existingByName.get(key);
+      const duplicateRowNumber = seenInBatch.get(key);
 
       if (existingMatch) {
         result = {
           id: row.id,
           disposition: 'UPDATE',
           matchedPartnerId: existingMatch.id,
-          matchReason: `Exact legal name match with an existing partner ("${existingMatch.legalName}").`,
+          why: withReason(
+            'portfolio.importNameMatch',
+            `Same legal name as an existing partner ("${existingMatch.legalName}").`,
+            { name: existingMatch.legalName },
+          ),
         };
       } else if (duplicateRowNumber !== undefined) {
         result = {
           id: row.id,
           disposition: 'SKIP',
-          matchReason: `Duplicate legal name already used by row ${duplicateRowNumber} in this file.`,
+          why: withReason(
+            'portfolio.importNameInFile',
+            `Row ${duplicateRowNumber} in this file has the same legal name.`,
+            { row: duplicateRowNumber },
+          ),
         };
       } else {
-        const domainMatch = domains.map((d) => existingByDomain.get(d)).find((m) => m);
-        if (domainMatch) {
-          result = {
-            id: row.id,
-            disposition: 'SKIP',
-            matchedPartnerId: domainMatch.id,
-            matchReason: `Domain overlap with an existing partner ("${domainMatch.legalName}").`,
-          };
-        } else {
-          result = { id: row.id, disposition: 'CREATE' };
-          seenInBatch.set(normalized, row.rowNumber);
-        }
+        const domainMatch = extractDomains(get('domains'))
+          .map((d) => existingByDomain.get(d))
+          .find((m) => m);
+        // A row skipped for its domain can still be forced, so its name is
+        // taken too: a later row with the same name could only fail.
+        seenInBatch.set(key, row.rowNumber);
+        result = domainMatch
+          ? {
+              id: row.id,
+              disposition: 'SKIP',
+              matchedPartnerId: domainMatch.id,
+              why: withReason(
+                'portfolio.importDomainMatch',
+                `Shares a domain with an existing partner ("${domainMatch.legalName}").`,
+                { name: domainMatch.legalName },
+              ),
+            }
+          : { id: row.id, disposition: 'CREATE' };
       }
     }
 
@@ -175,8 +239,52 @@ async function assertBatchUnchanged(tx: Prisma.TransactionClient, batch: ImportB
 
 const mappingChanged = () =>
   new ConflictException(
-    'The mapping changed while this import was starting. Review the preview and commit again.',
+    withReason(
+      'portfolio.importMappingChanged',
+      'The columns were matched again while this import was starting. Review the preview, then import again.',
+    ),
   );
+
+const alreadyCommitted = () =>
+  new ConflictException(
+    withReason('portfolio.importCommitted', 'This file has already been imported.'),
+  );
+
+const importNotFound = () =>
+  new NotFoundException(withReason('portfolio.importNotFound', 'Import not found.'));
+
+/** A row that was fine in the preview but can no longer be applied. */
+class RowRefusedError extends Error {
+  constructor(readonly why: RowReason) {
+    super(why.message);
+  }
+}
+
+const nameTaken = (name: string): RowReason =>
+  withReason(
+    'portfolio.importNameTaken',
+    `A partner named "${name}" was added after the preview.`,
+    { name },
+  );
+
+function commitFailure(error: unknown): RowReason {
+  if (error instanceof RowRefusedError) return error.why;
+  return withReason(
+    'portfolio.importRowFailed',
+    'This row could not be saved. Download the rejected rows and import them again.',
+  );
+}
+
+/** Active members only, matched by email. An unknown address leaves the field alone. */
+function partnershipFields(get: RowGetter, memberIdByEmail: Map<string, string>) {
+  return {
+    motion: get('motion'),
+    objective: get('objective'),
+    cadence: get('cadence'),
+    ownerId: memberIdByEmail.get(get('ownerEmail')?.toLowerCase() ?? ''),
+    sponsorId: memberIdByEmail.get(get('sponsorEmail')?.toLowerCase() ?? ''),
+  };
+}
 
 @Injectable()
 export class ImportsService {
@@ -192,7 +300,7 @@ export class ImportsService {
       include: { rows: { orderBy: { rowNumber: 'asc' } } },
     });
     if (!batch) {
-      throw new NotFoundException('Import batch not found.');
+      throw importNotFound();
     }
     return batch;
   }
@@ -200,20 +308,26 @@ export class ImportsService {
   private async getBatchOnly(tenantId: string, batchId: string): Promise<ImportBatch> {
     const batch = await prisma.importBatch.findFirst({ where: { id: batchId, tenantId } });
     if (!batch) {
-      throw new NotFoundException('Import batch not found.');
+      throw importNotFound();
     }
     return batch;
   }
 
   async upload(tenantId: string, file: UploadedFile, actingUserId: string) {
     if (!ALLOWED_IMPORT_MIME_TYPES.includes(file.mimetype)) {
-      throw new UnsupportedMediaTypeException('Only CSV files are accepted.');
+      throw new UnsupportedMediaTypeException(
+        withReason('portfolio.importNotCsv', 'Only CSV files are accepted.'),
+      );
     }
 
     const { headers, rows } = parseCsv(file.buffer);
     if (rows.length > MAX_IMPORT_ROWS) {
       throw new UnprocessableEntityException(
-        `This file has ${rows.length} rows, over the ${MAX_IMPORT_ROWS}-row limit.`,
+        withReason(
+          'portfolio.importTooManyRows',
+          `This file has ${rows.length} rows. The limit is ${MAX_IMPORT_ROWS}. Split it and upload each part.`,
+          { rows: rows.length, limit: MAX_IMPORT_ROWS },
+        ),
       );
     }
 
@@ -251,11 +365,26 @@ export class ImportsService {
   ) {
     const batch = await this.getBatchOnly(tenantId, batchId);
     if (batch.status === 'COMMITTED') {
-      throw new ConflictException('This import has already been committed.');
+      throw alreadyCommitted();
     }
     if (!mapping.legalName) {
       throw new UnprocessableEntityException(
-        'Map a source column to Legal name before continuing.',
+        withReason(
+          'portfolio.importNameUnmapped',
+          'Choose the column that holds the legal name before continuing.',
+        ),
+      );
+    }
+    const unknownColumn = Object.values(mapping).find(
+      (column) => column && !batch.columnHeaders.includes(column),
+    );
+    if (unknownColumn) {
+      throw new UnprocessableEntityException(
+        withReason(
+          'portfolio.importUnknownColumn',
+          `This file has no column named "${unknownColumn}".`,
+          { column: unknownColumn },
+        ),
       );
     }
 
@@ -281,7 +410,9 @@ export class ImportsService {
           where: { batchId, tenantId, committedAt: { not: null } },
         });
         if (landed > 0) {
-          throw new ConflictException('This import is already being committed.');
+          throw new ConflictException(
+            withReason('portfolio.importCommitting', 'This file is already being imported.'),
+          );
         }
         // Before the rows, so a stale version changes nothing.
         await tx.importBatch.update({
@@ -302,10 +433,10 @@ export class ImportsService {
             where: { id: r.id },
             data: {
               disposition: r.disposition,
-              // null, not undefined: a remapped row must lose its old reasons.
-              matchReason: r.matchReason ?? null,
-              rejectReason: r.rejectReason ?? null,
+              ...reasonColumns(r.disposition, r.why),
               matchedPartnerId: r.matchedPartnerId ?? null,
+              // Chosen for the reason shown at the time, which may be gone.
+              forceCreate: false,
             },
           });
         }
@@ -313,7 +444,10 @@ export class ImportsService {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This import was changed by someone else. Refresh and try again.',
+          withReason(
+            'portfolio.importChanged',
+            'This import was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;
@@ -330,14 +464,28 @@ export class ImportsService {
   ): Promise<void> {
     const batch = await this.getBatchOnly(tenantId, batchId);
     if (batch.status === 'COMMITTED') {
-      throw new ConflictException('This import has already been committed.');
+      throw alreadyCommitted();
     }
     const row = await prisma.importRow.findFirst({ where: { id: rowId, batchId, tenantId } });
     if (!row) {
-      throw new NotFoundException('Import row not found.');
+      throw new NotFoundException(
+        withReason('portfolio.importRowNotFound', 'Import row not found.'),
+      );
     }
     if (row.disposition !== 'SKIP') {
-      throw new UnprocessableEntityException('Only a skipped row can be forced.');
+      throw new UnprocessableEntityException(
+        withReason('portfolio.importRowNotSkipped', 'Only a skipped row can be added anyway.'),
+      );
+    }
+    // Skipped for repeating a name in the same file. Names are unique, so
+    // adding it anyway could only fail once the first row lands.
+    if (forceCreate && !row.matchedPartnerId) {
+      throw new UnprocessableEntityException(
+        withReason(
+          'portfolio.importRepeatedName',
+          'Another row in this file has the same legal name, so this one cannot be added too.',
+        ),
+      );
     }
     await prisma.importRow.update({ where: { id: rowId }, data: { forceCreate } });
   }
@@ -354,7 +502,9 @@ export class ImportsService {
       return this.get(tenantId, batchId);
     }
     if (batch.status !== 'MAPPED') {
-      throw new ConflictException('Set a field mapping and review the preview before committing.');
+      throw new ConflictException(
+        withReason('portfolio.importNotMapped', 'Match the columns and review the preview first.'),
+      );
     }
 
     const mapping = (batch.fieldMapping ?? {}) as ImportFieldMapping;
@@ -378,7 +528,14 @@ export class ImportsService {
       const get = fieldGetter(row.rawData, mapping);
       try {
         if (row.disposition === 'UPDATE' && row.matchedPartnerId) {
-          await this.commitUpdate(batch, row.id, row.matchedPartnerId, get, actingUserId);
+          await this.commitUpdate(
+            batch,
+            row.id,
+            row.matchedPartnerId,
+            get,
+            memberIdByEmail,
+            actingUserId,
+          );
         } else {
           await this.commitCreate(batch, row.id, get, memberIdByEmail, actingUserId);
         }
@@ -388,14 +545,16 @@ export class ImportsService {
         // cleanly at preview time but fails here (e.g. another row in the
         // same batch just took the same legal name) doesn't fail the whole
         // batch; it's recorded as rejected instead.
+        if (!(error instanceof RowRefusedError)) {
+          this.logger.warn(
+            `import_row_failed batch_id=${batchId} row_id=${row.id}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
         await prisma.$transaction(async (tx) => {
           await assertBatchUnchanged(tx, batch);
           await tx.importRow.updateMany({
             where: { id: row.id, committedAt: null },
-            data: {
-              disposition: 'REJECT',
-              rejectReason: 'Failed during commit — likely a duplicate created since preview.',
-            },
+            data: { disposition: 'REJECT', ...reasonColumns('REJECT', commitFailure(error)) },
           });
         });
       }
@@ -443,18 +602,25 @@ export class ImportsService {
     return result;
   }
 
-  /** Writes only what the file supplied: an unmapped column or an empty cell leaves the partner's own value alone. */
+  /** Writes only what the file supplied: an unmapped column or an empty cell leaves the record's own value alone. */
   private async commitUpdate(
     batch: ImportBatch,
     rowId: string,
     partnerId: string,
-    get: (field: ImportTargetField) => string | undefined,
+    get: RowGetter,
+    memberIdByEmail: Map<string, string>,
     actingUserId: string,
   ): Promise<void> {
     const { tenantId } = batch;
     const domains = extractDomains(get('domains'));
+    const fields = partnershipFields(get, memberIdByEmail);
+    const hasPartnershipFields = Object.values(fields).some((value) => value !== undefined);
+
     const change = await prisma.$transaction(async (tx) => {
       if (!(await claimRow(tx, rowId, batch))) return null;
+      // Also holds off a partnership being started for this partner right now,
+      // so the lookup below settles whether there is one.
+      await tx.$queryRaw`SELECT 1 FROM "partners" WHERE "id" = ${partnerId} AND "tenantId" = ${tenantId} FOR UPDATE`;
       const before = await tx.partner.findFirstOrThrow({ where: { id: partnerId, tenantId } });
       const after = await tx.partner.update({
         where: { id: partnerId, tenantId },
@@ -466,8 +632,14 @@ export class ImportsService {
           version: { increment: 1 },
         },
       });
-      await tx.importRow.update({ where: { id: rowId }, data: { committedPartnerId: partnerId } });
-      return { before, after };
+      const partnership = hasPartnershipFields
+        ? await this.fillPartnership(tx, tenantId, partnerId, fields, actingUserId)
+        : null;
+      await tx.importRow.update({
+        where: { id: rowId },
+        data: { committedPartnerId: partnerId, committedPartnershipId: partnership?.after.id },
+      });
+      return { partner: { before, after }, partnership };
     });
     if (!change) return;
     await recordAuditEvent(tenantId, {
@@ -475,25 +647,65 @@ export class ImportsService {
       action: 'partner_updated',
       objectType: 'Partner',
       objectId: partnerId,
-      ...change,
+      ...change.partner,
     });
+    if (!change.partnership) return;
+    const { before, after } = change.partnership;
+    if (before) {
+      await recordAuditEvent(tenantId, {
+        actorId: actingUserId,
+        action: 'partnership_updated',
+        objectType: 'Partnership',
+        objectId: after.id,
+        before,
+        after,
+      });
+    } else {
+      await this.recordPartnershipCreated(after, actingUserId);
+    }
+  }
+
+  /** Never touches the stage: moving a partnership on stays a manual, checked step. */
+  private async fillPartnership(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    partnerId: string,
+    fields: ReturnType<typeof partnershipFields>,
+    actingUserId: string,
+  ): Promise<{ before: Partnership | null; after: Partnership }> {
+    await tx.$queryRaw`SELECT 1 FROM "partnerships" WHERE "partnerId" = ${partnerId} FOR UPDATE`;
+    const before = await tx.partnership.findFirst({ where: { partnerId, tenantId } });
+    const after = before
+      ? await tx.partnership.update({
+          where: { id: before.id, tenantId },
+          data: { ...fields, updatedById: actingUserId, version: { increment: 1 } },
+        })
+      : await tx.partnership.create({
+          data: {
+            tenantId,
+            partnerId,
+            ...fields,
+            createdById: actingUserId,
+            updatedById: actingUserId,
+          },
+        });
+    return { before, after };
   }
 
   private async commitCreate(
     batch: ImportBatch,
     rowId: string,
-    get: (field: ImportTargetField) => string | undefined,
+    get: RowGetter,
     memberIdByEmail: Map<string, string>,
     actingUserId: string,
   ): Promise<void> {
     const { tenantId } = batch;
     const legalName = get('legalName')!;
-    const motion = get('motion');
-    const ownerId = memberIdByEmail.get(get('ownerEmail')?.toLowerCase() ?? '');
-    const sponsorId = memberIdByEmail.get(get('sponsorEmail')?.toLowerCase() ?? '');
 
     const partnership = await prisma.$transaction(async (tx) => {
       if (!(await claimRow(tx, rowId, batch))) return null;
+      const taken = await findTakenName(tx, tenantId, legalName);
+      if (taken) throw new RowRefusedError(nameTaken(taken));
       const partner = await tx.partner.create({
         data: {
           tenantId,
@@ -509,11 +721,7 @@ export class ImportsService {
         data: {
           tenantId,
           partnerId: partner.id,
-          motion,
-          objective: get('objective'),
-          cadence: get('cadence'),
-          ownerId,
-          sponsorId,
+          ...partnershipFields(get, memberIdByEmail),
           createdById: actingUserId,
           updatedById: actingUserId,
         },
@@ -524,13 +732,15 @@ export class ImportsService {
       });
       return created;
     });
-    if (!partnership) return;
+    if (partnership) await this.recordPartnershipCreated(partnership, actingUserId);
+  }
 
+  private async recordPartnershipCreated(partnership: Partnership, actingUserId: string) {
     // PRD-required analytics event, same shape as the manual-create path.
     this.logger.log(
-      `partnership_created relationship_id=${partnership.id} source=csv owner=${ownerId ?? '(none)'} motion=${motion ?? '(none)'}`,
+      `partnership_created relationship_id=${partnership.id} source=csv owner=${partnership.ownerId ?? '(none)'} motion=${partnership.motion ?? '(none)'}`,
     );
-    await recordAuditEvent(tenantId, {
+    await recordAuditEvent(partnership.tenantId, {
       actorId: actingUserId,
       action: 'partnership_created',
       objectType: 'Partnership',
@@ -543,7 +753,14 @@ export class ImportsService {
     const batch = await this.get(tenantId, batchId);
     const rejectedRows = batch.rows.filter((r) => r.disposition === 'REJECT');
 
-    const headers = ['rowNumber', 'reason', ...batch.columnHeaders];
+    // A corrected rejected-rows file that is rejected again already has these
+    // two columns, and a file with a repeated header can't be uploaded.
+    const unusedHeader = (name: string) => {
+      let header = name;
+      for (let n = 2; batch.columnHeaders.includes(header); n++) header = `${name} ${n}`;
+      return header;
+    };
+    const headers = [unusedHeader('rowNumber'), unusedHeader('reason'), ...batch.columnHeaders];
     const rows = rejectedRows.map((row) => {
       const raw = (row.rawData ?? {}) as Record<string, string>;
       return [
@@ -554,7 +771,7 @@ export class ImportsService {
     });
 
     return {
-      fileName: `${batch.fileName.replace(/\.csv$/i, '')}-rejected.csv`,
+      fileName: `${batch.fileName.replace(/\.(csv|tsv|txt)$/i, '')}-rejected.csv`,
       csv: toReimportableCsv(headers, rows),
     };
   }

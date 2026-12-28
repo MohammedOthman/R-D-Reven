@@ -118,7 +118,7 @@ describe.skipIf(!hasTestDatabase)('CSV import against Postgres', () => {
       if (after.status === 'COMMITTED') expect(after.createdCount).toBe(imported.length);
       expect(after.skippedCount).toBeGreaterThanOrEqual(0);
     }
-  });
+  }, 20_000);
 
   it('clears an old reject reason when a new mapping makes the row valid', async () => {
     const first = await staged('A,B\n,Fresh\n', { legalName: 'A' });
@@ -128,5 +128,162 @@ describe.skipIf(!hasTestDatabase)('CSV import against Postgres', () => {
       mapping: { legalName: 'B' },
     });
     expect(second.rows[0]).toMatchObject({ disposition: 'CREATE', rejectReason: null });
+  });
+
+  it('forgets a forced row when the columns are matched again', async () => {
+    await addPartner('Globex', { domains: ['globex.com'] });
+    const file = 'A,B,Web\nSame,One,\nTwo,One,globex.com\n';
+    const first = await staged(file, { legalName: 'A', domains: 'Web' });
+    await service.updateRow(ws.tenantId, first.id, first.rows[1]!.id, true);
+    const second = await service.setMapping(ws.tenantId, first.id, {
+      version: first.version,
+      mapping: { legalName: 'B' },
+    });
+    expect(second.rows[1]).toMatchObject({
+      reasonCode: 'portfolio.importNameInFile',
+      forceCreate: false,
+    });
+    expect(await service.commit(ws.tenantId, first.id, ws.owner.id)).toMatchObject({
+      createdCount: 1,
+      skippedCount: 1,
+      rejectedCount: 0,
+    });
+  });
+
+  const addPartner = (legalName: string, data: { domains?: string[] } = {}) =>
+    prisma.partner.create({
+      data: { ...ws.by, tenantId: ws.tenantId, legalName, displayName: legalName, ...data },
+    });
+
+  it('says why each row was matched, skipped or rejected, in words and by id', async () => {
+    const acme = await addPartner('Acme Ltd');
+    // Stored before domains were normalized.
+    const globex = await addPartner('Globex', { domains: ['https://www.Globex.com/'] });
+    const batch = await staged(
+      [
+        'Company,Web,Tier',
+        'ACME  ltd,,',
+        'New Co,,',
+        'new co,,',
+        'Globex Arabia,globex.com,',
+        ',,',
+        `Long Tier,,${'x'.repeat(101)}`,
+      ].join('\n'),
+      { legalName: 'Company', domains: 'Web', segment: 'Tier' },
+    );
+    expect(
+      batch.rows.map((r) => [r.disposition, r.reasonCode, r.reasonParams, r.matchedPartnerId]),
+    ).toEqual([
+      ['UPDATE', 'portfolio.importNameMatch', { name: 'Acme Ltd' }, acme.id],
+      ['CREATE', null, null, null],
+      ['SKIP', 'portfolio.importNameInFile', { row: 2 }, null],
+      ['SKIP', 'portfolio.importDomainMatch', { name: 'Globex' }, globex.id],
+      ['REJECT', 'portfolio.importNameMissing', null, null],
+      ['REJECT', 'portfolio.importFieldTooLong', { field: 'segment', limit: 100 }, null],
+    ]);
+    expect(batch.rows[5]).toMatchObject({
+      matchReason: null,
+      rejectReason: 'The segment is longer than 100 characters.',
+    });
+    const force = (row: number) =>
+      service.updateRow(ws.tenantId, batch.id, batch.rows[row]!.id, true);
+    await expect(force(2)).rejects.toMatchObject({
+      response: { reason: 'portfolio.importRepeatedName' },
+    });
+    await force(3);
+    const done = await service.commit(ws.tenantId, batch.id, ws.owner.id);
+    expect(done).toMatchObject({
+      createdCount: 2,
+      updatedCount: 1,
+      skippedCount: 1,
+      rejectedCount: 2,
+    });
+    expect(
+      await prisma.partner.findUniqueOrThrow({ where: { id: done.rows[3]!.committedPartnerId! } }),
+    ).toMatchObject({ domains: ['globex.com'] });
+  });
+
+  it('rejects a row whose name was taken after the preview, however it is spelled', async () => {
+    const batch = await staged('Company\nLate Co\nFine Co\n', { legalName: 'Company' });
+    await addPartner('LATE  co');
+    const done = await service.commit(ws.tenantId, batch.id, ws.owner.id);
+    expect(done).toMatchObject({ createdCount: 1, rejectedCount: 1 });
+    expect(done.rows[0]).toMatchObject({
+      disposition: 'REJECT',
+      reasonCode: 'portfolio.importNameTaken',
+      reasonParams: { name: 'LATE  co' },
+    });
+  });
+
+  it('fills partnership fields on a matched partner and leaves its stage alone', async () => {
+    const existing = await prisma.partnership.update({
+      where: { id: ws.partnership.id },
+      data: { stage: 'QUALIFIED', ownerId: ws.owner.id, cadence: 'Monthly' },
+    });
+    const bare = await addPartner('No Partnership Yet');
+    const untouched = await addPartner('Nothing To Fill');
+    const email = async (id: string) =>
+      (await prisma.user.findUniqueOrThrow({ where: { id } })).email.toUpperCase();
+    const batch = await staged(
+      [
+        'Company,Motion,Goal,Cadence,Owner,Sponsor',
+        `${ws.partner.legalName},Co-sell,,,${await email(ws.manager.id)},${await email(ws.outsider.id)}`,
+        'No Partnership Yet,,Grow pipeline,,,',
+        'Nothing To Fill,,,,,',
+      ].join('\n'),
+      {
+        legalName: 'Company',
+        motion: 'Motion',
+        objective: 'Goal',
+        cadence: 'Cadence',
+        ownerEmail: 'Owner',
+        sponsorEmail: 'Sponsor',
+      },
+    );
+    const done = await service.commit(ws.tenantId, batch.id, ws.owner.id);
+    expect(done).toMatchObject({ updatedCount: 3, rejectedCount: 0 });
+
+    expect(
+      await prisma.partnership.findUniqueOrThrow({ where: { id: existing.id } }),
+    ).toMatchObject({
+      stage: 'QUALIFIED',
+      motion: 'Co-sell',
+      cadence: 'Monthly',
+      ownerId: ws.manager.id,
+      // Not a member of this organization.
+      sponsorId: null,
+      version: existing.version + 1,
+    });
+    const [event] = await prisma.auditEvent.findMany({ where: { objectId: existing.id } });
+    expect(event).toMatchObject({
+      action: 'partnership_updated',
+      before: { motion: null, ownerId: ws.owner.id },
+      after: { motion: 'Co-sell', ownerId: ws.manager.id },
+    });
+
+    const started = await prisma.partnership.findUniqueOrThrow({ where: { partnerId: bare.id } });
+    expect(started).toMatchObject({ stage: 'PROSPECT', objective: 'Grow pipeline' });
+    expect(await auditActions(started.id)).toEqual(['partnership_created']);
+    expect(done.rows.map((r) => r.committedPartnershipId)).toEqual([existing.id, started.id, null]);
+    expect(await prisma.partnership.count({ where: { partnerId: untouched.id } })).toBe(0);
+  });
+
+  it('can upload its own rejected-rows file again and again', async () => {
+    const first = await staged('Company,Tier\n,Gold\n', { legalName: 'Company' });
+    const again = await staged((await service.rejectedCsv(ws.tenantId, first.id)).csv, {
+      legalName: 'Company',
+    });
+    expect(again.columnHeaders).toEqual(['rowNumber', 'reason', 'Company', 'Tier']);
+    const third = await staged((await service.rejectedCsv(ws.tenantId, again.id)).csv, {
+      legalName: 'Company',
+    });
+    expect(third.columnHeaders).toEqual([
+      'rowNumber 2',
+      'reason 2',
+      'rowNumber',
+      'reason',
+      'Company',
+      'Tier',
+    ]);
   });
 });

@@ -85,7 +85,7 @@ vi.mock('@revn/db', () => ({
     $transaction: (...args: unknown[]) =>
       (transactionMock as (...a: unknown[]) => Promise<unknown>)(...args),
   },
-  Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError },
+  Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError, DbNull: null },
 }));
 
 const { ImportsService } = await import('../src/modules/portfolio/imports/imports.service');
@@ -200,6 +200,21 @@ describe('ImportsService.setMapping', () => {
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
+  it('refuses a mapping to a column the file does not have', async () => {
+    importBatchFindFirst.mockResolvedValue(batch());
+    const service = new ImportsService();
+
+    await expect(
+      service.setMapping('tenant-1', 'batch-1', {
+        version: 1,
+        mapping: { legalName: 'Company', segment: 'Tier' },
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { reason: 'portfolio.importUnknownColumn', params: { column: 'Tier' } },
+    });
+  });
+
   it('rejects mapping a committed batch', async () => {
     importBatchFindFirst.mockResolvedValue(batch({ status: 'COMMITTED' }));
     const service = new ImportsService();
@@ -265,9 +280,29 @@ describe('ImportsService.updateRow', () => {
     expect(importRowUpdate).not.toHaveBeenCalled();
   });
 
+  it('refuses to force a row skipped for repeating a name in the file', async () => {
+    importBatchFindFirst.mockResolvedValue(batch({ status: 'MAPPED' }));
+    importRowFindFirst.mockResolvedValue({
+      id: 'r1',
+      disposition: 'SKIP',
+      matchedPartnerId: null,
+    });
+    const service = new ImportsService();
+
+    await expect(service.updateRow('tenant-1', 'batch-1', 'r1', true)).rejects.toMatchObject({
+      status: 422,
+      response: { reason: 'portfolio.importRepeatedName' },
+    });
+    expect(importRowUpdate).not.toHaveBeenCalled();
+  });
+
   it('allows forcing a SKIP row', async () => {
     importBatchFindFirst.mockResolvedValue(batch({ status: 'MAPPED' }));
-    importRowFindFirst.mockResolvedValue({ id: 'r1', disposition: 'SKIP' });
+    importRowFindFirst.mockResolvedValue({
+      id: 'r1',
+      disposition: 'SKIP',
+      matchedPartnerId: 'p1',
+    });
     const service = new ImportsService();
 
     await service.updateRow('tenant-1', 'batch-1', 'r1', true);

@@ -21,6 +21,7 @@ import { UpdateImportRowDto } from './dto/update-row.dto';
 import { RoleGuard } from '../../identity-tenant/tenants/guards/role.guard';
 import { RequireRole } from '../../identity-tenant/tenants/decorators/require-role.decorator';
 import { CurrentUser } from '../../identity-tenant/auth/decorators/current-user.decorator';
+import { withReason } from '../../../common/reason';
 import { attachmentDisposition } from '../../../common/content-disposition';
 import type { JwtPayload } from '../../identity-tenant/auth/jwt-payload.type';
 
@@ -68,11 +69,15 @@ export class ImportsController {
   ) {
     const data = await request.file();
     if (!data) {
-      throw new UnprocessableEntityException('No file was uploaded.');
+      throw new UnprocessableEntityException(
+        withReason('portfolio.importNoFile', 'No file was uploaded.'),
+      );
     }
     const buffer = await data.toBuffer();
     if (data.file.truncated) {
-      throw new PayloadTooLargeException('This file is larger than the upload limit.');
+      throw new PayloadTooLargeException(
+        withReason('common.fileTooLarge', 'This file is larger than the upload limit.'),
+      );
     }
 
     const batch = await this.importsService.upload(

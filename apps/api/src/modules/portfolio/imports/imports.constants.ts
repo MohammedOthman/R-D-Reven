@@ -5,7 +5,12 @@
 export const MAX_IMPORT_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_IMPORT_ROWS = 1000;
 
-export const ALLOWED_IMPORT_MIME_TYPES = ['text/csv', 'application/vnd.ms-excel', 'text/plain'];
+export const ALLOWED_IMPORT_MIME_TYPES = [
+  'text/csv',
+  'application/vnd.ms-excel',
+  'text/plain',
+  'text/tab-separated-values',
+];
 
 /**
  * The fields a CSV column can be mapped to. `legalName` is the only one

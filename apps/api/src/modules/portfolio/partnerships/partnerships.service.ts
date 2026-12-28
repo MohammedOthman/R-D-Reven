@@ -13,6 +13,8 @@ import {
   type PartnershipHealth,
   type PartnershipStage,
 } from '@revn/db';
+import { inWords } from '../../../common/plain-words';
+import { withReason } from '../../../common/reason';
 import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 import { toCsv } from '../../../common/csv';
@@ -79,6 +81,16 @@ const STAGES_REQUIRING_OWNER: PartnershipStage[] = [
 // applied to Active and its At Risk/Paused siblings, since those are Active
 // with a different health flag, not a fresh unconfigured state.
 const STAGES_REQUIRING_ACTIVATION_READINESS: PartnershipStage[] = ['ACTIVE', 'AT_RISK', 'PAUSED'];
+
+/** The ids are what the web app translates; the labels are for the English sentence. */
+const READINESS_FIELDS = [
+  { id: 'ownerId', label: 'owner' },
+  { id: 'motion', label: 'motion' },
+  { id: 'objective', label: 'objective' },
+  { id: 'cadence', label: 'cadence' },
+  { id: 'health', label: 'health' },
+  { id: 'nextReviewAt', label: 'next review date' },
+] as const;
 
 type PartnershipRecord = Pick<
   Partnership,
@@ -170,7 +182,9 @@ export class PartnershipsService {
   async get(tenantId: string, partnerId: string): Promise<Partnership> {
     const partnership = await prisma.partnership.findFirst({ where: { partnerId, tenantId } });
     if (!partnership) {
-      throw new NotFoundException('This partner has no partnership yet.');
+      throw new NotFoundException(
+        withReason('portfolio.partnershipNotFound', 'This partner has no partnership yet.'),
+      );
     }
     return partnership;
   }
@@ -183,7 +197,7 @@ export class PartnershipsService {
   ): Promise<Partnership> {
     const partner = await prisma.partner.findFirst({ where: { id: partnerId, tenantId } });
     if (!partner) {
-      throw new NotFoundException('Partner not found.');
+      throw new NotFoundException(withReason('portfolio.partnerNotFound', 'Partner not found.'));
     }
     await assertActiveMembers(tenantId, [input.ownerId, input.sponsorId]);
 
@@ -220,7 +234,9 @@ export class PartnershipsService {
       return partnership;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        throw new ConflictException('This partner already has a partnership.');
+        throw new ConflictException(
+          withReason('portfolio.partnershipExists', 'This partner already has a partnership.'),
+        );
       }
       throw error;
     }
@@ -244,12 +260,20 @@ export class PartnershipsService {
     if (stage && stage !== current.stage) {
       if (!VALID_TRANSITIONS[current.stage].includes(stage)) {
         throw new UnprocessableEntityException(
-          `Cannot move a partnership from ${current.stage} to ${stage}.`,
+          withReason(
+            'portfolio.stageNotAllowed',
+            `A partnership can't move from "${inWords(current.stage)}" to "${inWords(stage)}".`,
+            { from: current.stage, to: stage },
+          ),
         );
       }
       if (STAGES_REQUIRING_REASON.includes(stage) && !transitionReason?.trim()) {
         throw new UnprocessableEntityException(
-          `Moving a partnership to ${stage} requires a transition reason.`,
+          withReason(
+            'portfolio.stageNeedsReason',
+            `Give a reason for moving this partnership to "${inWords(stage)}".`,
+            { stage },
+          ),
         );
       }
     }
@@ -265,21 +289,28 @@ export class PartnershipsService {
         data.nextReviewAt !== undefined ? toDateOrNull(data.nextReviewAt) : current.nextReviewAt,
     };
 
-    if (STAGES_REQUIRING_OWNER.includes(targetStage) && !effective.ownerId) {
-      throw new UnprocessableEntityException(`A partnership at ${targetStage} must have an owner.`);
-    }
     if (STAGES_REQUIRING_ACTIVATION_READINESS.includes(targetStage)) {
-      const missing: string[] = (['motion', 'objective', 'cadence'] as const).filter(
-        (f) => !effective[f],
-      );
-      if (!effective.ownerId) missing.push('ownerId');
-      if (!effective.health) missing.push('health');
-      if (!effective.nextReviewAt) missing.push('nextReviewAt');
+      const missing = READINESS_FIELDS.filter(({ id }) => {
+        const value = effective[id];
+        return typeof value === 'string' ? !value.trim() : !value;
+      });
       if (missing.length > 0) {
         throw new UnprocessableEntityException(
-          `Cannot activate a partnership without: ${missing.join(', ')}.`,
+          withReason(
+            'portfolio.fieldsMissing',
+            `Fill in these fields first: ${missing.map(({ label }) => label).join(', ')}.`,
+            { fields: missing.map(({ id }) => id).join(', ') },
+          ),
         );
       }
+    } else if (STAGES_REQUIRING_OWNER.includes(targetStage) && !effective.ownerId) {
+      throw new UnprocessableEntityException(
+        withReason(
+          'portfolio.stageNeedsOwner',
+          `A partnership at "${inWords(targetStage)}" needs an owner.`,
+          { stage: targetStage },
+        ),
+      );
     }
 
     try {
@@ -316,7 +347,10 @@ export class PartnershipsService {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This partnership was changed by someone else. Refresh and try again.',
+          withReason(
+            'portfolio.partnershipChanged',
+            'This partnership was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;
