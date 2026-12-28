@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -38,7 +38,18 @@ import {
   updateAgreement,
   updateAgreementVersion,
 } from '@/src/lib/agreements/client';
-import { ApiError } from '@/src/lib/api/error';
+import { ApproveVersionDialog } from '@/src/components/ApproveVersionDialog';
+import { DialogOpener } from '@/src/components/DialogOpener';
+import { ConfirmDialog } from '@/src/components/ConfirmDialog';
+import { FormError } from '@/src/components/FormError';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useRefresh } from '@/src/lib/use-refresh';
+import {
+  VERSION_APPROVE_ROLES,
+  endsBeforeStart,
+  mayApprove,
+} from '@/src/lib/agreements/version-approval';
+import type { MemberSummary } from '@/src/lib/members/types';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Initiative } from '@/src/lib/initiatives/types';
 import {
@@ -49,7 +60,6 @@ import {
 } from '@/src/lib/agreements/types';
 
 const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
-const APPROVE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'REVIEWER'];
 const NONE = '__none__';
 
 const STATUS_TONE: Record<
@@ -65,36 +75,36 @@ const STATUS_TONE: Record<
   TERMINATED: 'alert',
 };
 
-function errorMessage(err: unknown, fallback: string): string {
-  if (
-    err instanceof ApiError &&
-    (err.body.code === 'CONFLICT' ||
-      err.body.code === 'UNPROCESSABLE_ENTITY' ||
-      err.body.code === 'FORBIDDEN')
-  ) {
-    return err.body.message;
-  }
-  return fallback;
-}
+/** These close the agreement or take it out of force, so they are confirmed first. */
+const CONFIRMED_STATUSES = ['SUSPENDED', 'EXPIRED', 'TERMINATED'] as const;
+type ConfirmedStatus = (typeof CONFIRMED_STATUSES)[number];
+const needsConfirmation = (status: AgreementStatus): status is ConfirmedStatus =>
+  (CONFIRMED_STATUSES as readonly AgreementStatus[]).includes(status);
 
 export function AgreementWorkspace({
   tenantId,
   initialAgreement,
   partnerName,
   initiatives,
+  members,
   currentRole,
+  currentUserId,
 }: {
   tenantId: string;
   initialAgreement: Agreement;
   partnerName: string | null;
   initiatives: Initiative[];
+  members: MemberSummary[];
   currentRole: MembershipRole;
+  currentUserId: string;
 }) {
-  const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
   const t = useTranslations('agreements');
   const router = useRouter();
+  const apiErrorMessage = useApiErrorMessage();
+  const [refreshing, refresh] = useRefresh();
   const canWrite = WRITE_ROLES.includes(currentRole);
-  const canApprove = APPROVE_ROLES.includes(currentRole);
+  const canApprove = VERSION_APPROVE_ROLES.includes(currentRole);
 
   const agreement = initialAgreement;
   const versions = [...(agreement.versions ?? [])].sort(
@@ -102,39 +112,43 @@ export function AgreementWorkspace({
   );
   const [versionOpen, setVersionOpen] = useState(false);
   const [editingVersion, setEditingVersion] = useState<AgreementVersion | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [approving, setApproving] = useState<AgreementVersion | null>(null);
+  const [confirmingStatus, setConfirmingStatus] = useState<ConfirmedStatus | null>(null);
+  const [saving, setSaving] = useState(false);
+  const busy = saving || refreshing;
   const [error, setError] = useState<string | null>(null);
 
-  const initiativeName = (id: string | null) =>
-    id ? (initiatives.find((i) => i.id === id)?.objective ?? '—') : '—';
+  const changeStatus = async (status: AgreementStatus, transitionReason?: string) => {
+    await updateAgreement(tenantId, agreement.id, {
+      version: agreement.version,
+      status,
+      transitionReason,
+    });
+    refresh();
+  };
 
   const handleTransition = async (status: AgreementStatus) => {
-    setBusy(true);
     setError(null);
+    if (needsConfirmation(status)) {
+      setConfirmingStatus(status);
+      return;
+    }
+    setSaving(true);
     try {
-      await updateAgreement(tenantId, agreement.id, { version: agreement.version, status });
-      router.refresh();
+      await changeStatus(status);
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   };
 
-  const handleApprove = async (version: AgreementVersion) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await updateAgreementVersion(tenantId, agreement.id, version.id, {
-        version: version.version,
-        approvalStatus: 'APPROVED',
-      });
-      router.refresh();
-    } catch (err) {
-      setError(errorMessage(err, t('genericError')));
-    } finally {
-      setBusy(false);
-    }
+  const approve = async (version: AgreementVersion) => {
+    await updateAgreementVersion(tenantId, agreement.id, version.id, {
+      version: version.version,
+      approvalStatus: 'APPROVED',
+    });
+    refresh();
   };
 
   const nextStatuses = VALID_AGREEMENT_TRANSITIONS[agreement.status];
@@ -147,13 +161,13 @@ export function AgreementWorkspace({
         description={t('workspaceDescription')}
         actions={
           <Button variant="ghost" onClick={() => router.push('/agreements')} className="gap-1.5">
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
             {t('backButton')}
           </Button>
         }
       />
 
-      {error && <p className="text-status-alert text-sm">{error}</p>}
+      <FormError message={error} />
 
       <Card>
         <CardContent className="flex flex-col gap-4 pt-5">
@@ -195,15 +209,16 @@ export function AgreementWorkspace({
             <CardDescription>{t('versionsDescription')}</CardDescription>
           </div>
           {canWrite && agreement.status !== 'EXPIRED' && agreement.status !== 'TERMINATED' && (
-            <Button
+            <DialogOpener
               size="sm"
               variant="secondary"
+              busy={busy}
               onClick={() => setVersionOpen(true)}
               className="gap-1.5"
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addVersionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -221,10 +236,10 @@ export function AgreementWorkspace({
                       {t('versionLabel', { number: v.versionNumber })}
                     </p>
                     <p className="text-muted-body truncate text-xs">
-                      {formatDate(v.effectiveFrom)}
+                      {formatDay(v.effectiveFrom)}
                       {' – '}
-                      {v.effectiveTo ? formatDate(v.effectiveTo) : t('openEnded')}
-                      {v.initiativeId ? ` · ${initiativeName(v.initiativeId)}` : ''}
+                      {v.effectiveTo ? formatDay(v.effectiveTo) : t('openEnded')}
+                      {v.initiative ? ` · ${v.initiative.objective}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -233,28 +248,60 @@ export function AgreementWorkspace({
                       tone={v.approvalStatus === 'APPROVED' ? 'positive' : 'neutral'}
                     />
                     {canWrite && v.approvalStatus === 'DRAFT' && (
-                      <Button variant="ghost" size="sm" onClick={() => setEditingVersion(v)}>
-                        {t('editButton')}
-                      </Button>
-                    )}
-                    {canApprove && v.approvalStatus === 'DRAFT' && (
-                      <Button
+                      <DialogOpener
                         variant="ghost"
                         size="sm"
-                        loading={busy}
-                        onClick={() => handleApprove(v)}
+                        busy={busy}
+                        onClick={() => setEditingVersion(v)}
                       >
-                        {t('approveButton')}
-                      </Button>
+                        {t('editButton')}
+                      </DialogOpener>
                     )}
+                    {canApprove &&
+                      v.approvalStatus === 'DRAFT' &&
+                      mayApprove(v, members, currentUserId) && (
+                        <DialogOpener
+                          variant="ghost"
+                          size="sm"
+                          busy={busy}
+                          onClick={() => setApproving(v)}
+                        >
+                          {t('approveButton')}
+                        </DialogOpener>
+                      )}
                   </div>
                 </div>
+                {canApprove &&
+                  v.approvalStatus === 'DRAFT' &&
+                  !mayApprove(v, members, currentUserId) && (
+                    <p className="text-muted-body text-xs">{t('ownEditNotice')}</p>
+                  )}
                 {v.terms && <p className="text-ink text-sm whitespace-pre-wrap">{v.terms}</p>}
               </div>
             ))
           )}
         </CardContent>
       </Card>
+
+      {confirmingStatus && (
+        <ConfirmDialog
+          title={t(`transitionConfirm.${confirmingStatus}.title`)}
+          description={t(`transitionConfirm.${confirmingStatus}.description`)}
+          confirmLabel={t(`transitionConfirm.${confirmingStatus}.confirm`)}
+          reason={{ label: t('transitionConfirm.reasonLabel') }}
+          onConfirm={(reason) => changeStatus(confirmingStatus, reason)}
+          onClose={() => setConfirmingStatus(null)}
+        />
+      )}
+
+      {approving && (
+        <ApproveVersionDialog
+          version={approving}
+          versions={versions}
+          onConfirm={() => approve(approving)}
+          onClose={() => setApproving(null)}
+        />
+      )}
 
       {canWrite && versionOpen && (
         <AddVersionDialog
@@ -263,7 +310,7 @@ export function AgreementWorkspace({
           tenantId={tenantId}
           agreementId={agreement.id}
           initiatives={initiatives}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
 
@@ -278,7 +325,7 @@ export function AgreementWorkspace({
           version={editingVersion}
           onSaved={() => {
             setEditingVersion(null);
-            router.refresh();
+            refresh();
           }}
         />
       )}
@@ -302,12 +349,14 @@ function AddVersionDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('agreements');
+  const apiErrorMessage = useApiErrorMessage();
   const [terms, setTerms] = useState('');
   const [effectiveFrom, setEffectiveFrom] = useState('');
   const [effectiveTo, setEffectiveTo] = useState('');
   const [initiativeId, setInitiativeId] = useState(NONE);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const datesReversed = endsBeforeStart(effectiveFrom, effectiveTo);
 
   const reset = () => {
     setTerms('');
@@ -319,7 +368,7 @@ function AddVersionDialog({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!effectiveFrom) return;
+    if (!effectiveFrom || datesReversed) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -333,7 +382,7 @@ function AddVersionDialog({
       reset();
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -348,7 +397,7 @@ function AddVersionDialog({
             <DialogDescription>{t('addVersionDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="version-terms" label={t('termsLabel')}>
             <Textarea id="version-terms" value={terms} onChange={(e) => setTerms(e.target.value)} />
@@ -367,6 +416,7 @@ function AddVersionDialog({
               id="version-effective-to"
               label={t('effectiveToLabel')}
               hint={t('effectiveToHint')}
+              error={datesReversed ? t('endBeforeStartError') : undefined}
             >
               <DateInput
                 id="version-effective-to"
@@ -402,7 +452,7 @@ function AddVersionDialog({
                 {t('cancel')}
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={!effectiveFrom} loading={submitting}>
+            <Button type="submit" disabled={!effectiveFrom || datesReversed} loading={submitting}>
               {submitting ? t('creating') : t('create')}
             </Button>
           </DialogFooter>
@@ -428,14 +478,17 @@ function EditVersionDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('agreements');
+  const apiErrorMessage = useApiErrorMessage();
   const [terms, setTerms] = useState(version.terms ?? '');
   const [effectiveFrom, setEffectiveFrom] = useState(version.effectiveFrom.slice(0, 10));
   const [effectiveTo, setEffectiveTo] = useState(version.effectiveTo?.slice(0, 10) ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const datesReversed = endsBeforeStart(effectiveFrom, effectiveTo);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (!effectiveFrom || datesReversed) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -448,7 +501,7 @@ function EditVersionDialog({
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -463,7 +516,7 @@ function EditVersionDialog({
             <DialogDescription>{t('editVersionDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="edit-version-terms" label={t('termsLabel')}>
             <Textarea
@@ -486,6 +539,7 @@ function EditVersionDialog({
               id="edit-version-effective-to"
               label={t('effectiveToLabel')}
               hint={t('effectiveToHint')}
+              error={datesReversed ? t('endBeforeStartError') : undefined}
             >
               <DateInput
                 id="edit-version-effective-to"
@@ -501,7 +555,7 @@ function EditVersionDialog({
                 {t('cancel')}
               </Button>
             </DialogClose>
-            <Button type="submit" loading={submitting}>
+            <Button type="submit" disabled={!effectiveFrom || datesReversed} loading={submitting}>
               {t('save')}
             </Button>
           </DialogFooter>

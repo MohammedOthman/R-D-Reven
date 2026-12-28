@@ -26,11 +26,22 @@ export interface ImportRow {
   disposition: ImportRowDisposition;
   matchReason: string | null;
   rejectReason: string | null;
+  /** The same reason as an id with its params, for translation. See `describeApiError`. */
+  reasonCode: string | null;
+  reasonParams: Record<string, string | number> | null;
   matchedPartnerId: string | null;
   forceCreate: boolean;
   committedPartnerId: string | null;
   committedPartnershipId: string | null;
 }
+
+/**
+ * A row skipped because it resembles an existing partner can be added anyway.
+ * One skipped because its name repeats in the file cannot: legal names are unique.
+ */
+export const canForceRow = (row: ImportRow) => row.disposition === 'SKIP' && !!row.matchedPartnerId;
+
+export const isForcedRow = (row: ImportRow) => canForceRow(row) && row.forceCreate;
 
 export interface ImportBatch {
   id: string;

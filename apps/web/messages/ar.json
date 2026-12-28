@@ -224,8 +224,6 @@
     "emptyTitle": "لا يوجد شركاء بعد",
     "emptyDescription": "أضِف المؤسسات التي يتعامل معها فريقك لبدء بناء المحفظة.",
     "updateErrorTitle": "تعذّر تحديث هذا الشريك",
-    "conflictError": "تم تغيير هذا الشريك من قِبل شخص آخر. أعد التحميل وحاول مرة أخرى.",
-    "duplicateNameError": "يوجد شريك بهذا الاسم القانوني مسبقًا.",
     "genericError": "حدث خطأ ما. حاول مرة أخرى.",
     "createDialogTitle": "إضافة شريك",
     "editDialogTitle": "تعديل الشريك",
@@ -281,8 +279,17 @@
       "confirmMoveTo": "تعيين كـ {stage}؟",
       "start": "بدء العلاقة",
       "save": "حفظ التغييرات",
-      "reasonRequiredError": "يتطلب هذا الانتقال ذكر سبب.",
-      "duplicateError": "هذا الشريك لديه علاقة بالفعل."
+      "reasonRequiredError": "اكتب السبب أولًا.",
+      "terminateConfirm": {
+        "title": "إنهاء الشراكة مع {partner}؟",
+        "description": "هذا الإجراء نهائي. لا يمكن إعادة فتح شراكة منتهية، ويمكنك أرشفتها فقط.",
+        "confirm": "إنهاء الشراكة"
+      },
+      "archiveConfirm": {
+        "title": "أرشفة الشراكة مع {partner}؟",
+        "description": "هذا الإجراء نهائي. لا يمكن نقل شراكة مؤرشَفة إلى أي مرحلة أخرى.",
+        "confirm": "أرشفة الشراكة"
+      }
     },
     "import": {
       "eyebrow": "Reven — الشراكات",
@@ -291,8 +298,6 @@
       "backButton": "الرجوع إلى الشراكات",
       "genericError": "حدث خطأ ما. حاول مرة أخرى.",
       "genericErrorTitle": "تعذّر تحديث هذا الصف",
-      "conflictError": "تم تغيير هذا الاستيراد من قِبل شخص آخر. أعد التحميل وحاول مرة أخرى.",
-      "fileTooLargeError": "حجم هذا الملف أكبر من الحد المسموح به (2 ميغابايت).",
       "steps": {
         "upload": "الرفع",
         "mapping": "مطابقة الأعمدة",
@@ -301,7 +306,7 @@
       },
       "upload": {
         "title": "ارفع ملف CSV",
-        "description": "حتى 1000 صف. يجب أن يكون الصف الأول صف عناوين يسمّي كل عمود.",
+        "description": "حتى 1,000 صف و2 ميغابايت. يجب أن يحتوي الصف الأول على اسم كل عمود.",
         "fileLabel": "ملف CSV",
         "fileHint": "مفصول بفواصل، بترميز UTF-8.",
         "uploadButton": "رفع",
@@ -309,7 +314,7 @@
       },
       "mapping": {
         "title": "طابِق أعمدتك",
-        "description": "طابِق كل عمود في ملفك مع حقل. تم العثور على {count} صف — الاسم القانوني هو الحقل المطلوب الوحيد.",
+        "description": "طابِق كل عمود في ملفك مع حقل. {count, plural, zero {لم يُعثر على أي صف} one {عُثر على صف واحد} two {عُثر على صفين} few {عُثر على # صفوف} many {عُثر على # صفًا} other {عُثر على # صف}}. الاسم القانوني هو الحقل المطلوب الوحيد.",
         "notMappedOption": "— غير مطابَق —",
         "continueButton": "متابعة",
         "saving": "جارٍ التحقق…",
@@ -343,27 +348,35 @@
           "REJECT": "تعذّر الاستيراد"
         },
         "summary": {
-          "create": "{count} للإنشاء",
-          "update": "{count} للتحديث",
-          "skip": "{count} تم تخطيها",
-          "reject": "{count} مرفوضة"
-        }
+          "create": "للإضافة: {count, number}",
+          "update": "للتحديث: {count, number}",
+          "skip": "للتخطي: {count, number}",
+          "reject": "غير قابلة للاستيراد: {count, number}"
+        },
+        "rowFallback": "الصف {number}",
+        "backToMapping": "الرجوع إلى الأعمدة"
       },
       "commitConfirm": {
         "title": "استيراد هؤلاء الشركاء؟",
-        "description": "{create, plural, one {سيُضاف شريك واحد} other {سيُضاف # شركاء}} و{update} تحديثًا. لا يمكنك التراجع.",
-        "cancel": "إلغاء",
-        "confirm": "استيراد"
+        "description": "{create, plural, zero {لن يُضاف أي شريك} one {سيُضاف شريك واحد} two {سيُضاف شريكان} few {سيُضاف # شركاء} many {سيُضاف # شريكًا} other {سيُضاف # شريك}}، {update, plural, zero {ولن يُحدَّث أي شريك} one {وسيُحدَّث شريك واحد} two {وسيُحدَّث شريكان} few {وسيُحدَّث # شركاء} many {وسيُحدَّث # شريكًا} other {وسيُحدَّث # شريك}}. لا يمكنك التراجع عن ذلك.",
+        "confirm": "استيراد هؤلاء الشركاء"
       },
       "results": {
         "title": "اكتمل الاستيراد",
-        "description": "إليك ما حدث. تبدأ الشراكات المستوردة كعلاقات في مرحلة \"محتملة\" — فعِّل كل واحدة من قائمة الشراكات.",
-        "doneButton": "تم"
+        "description": "يبدأ الشركاء الجدد في مرحلة «محتملة». افتح كل شريك من صفحة الشراكات لنقله إلى المرحلة التالية.",
+        "doneButton": "تم",
+        "summary": {
+          "create": "{count, plural, zero {لم يُضف أي شريك} one {أُضيف شريك واحد} two {أُضيف شريكان} few {أُضيف # شركاء} many {أُضيف # شريكًا} other {أُضيف # شريك}}",
+          "update": "{count, plural, zero {لم يُحدَّث أي شريك} one {حُدِّث شريك واحد} two {حُدِّث شريكان} few {حُدِّث # شركاء} many {حُدِّث # شريكًا} other {حُدِّث # شريك}}",
+          "skip": "{count, plural, zero {لم يُتخطَّ أي صف} one {تُخطّي صف واحد} two {تُخطّي صفان} few {تُخطّيت # صفوف} many {تُخطّي # صفًا} other {تُخطّي # صف}}",
+          "reject": "{count, plural, zero {لم يُرفض أي صف} one {تعذّر استيراد صف واحد} two {تعذّر استيراد صفين} few {تعذّر استيراد # صفوف} many {تعذّر استيراد # صفًا} other {تعذّر استيراد # صف}}"
+        }
       },
       "forbidden": {
         "title": "الوصول مطلوب",
         "description": "اسأل مالك أو مسؤول هذه المؤسسة إذا كنت بحاجة إلى استيراد ملف CSV."
-      }
+      },
+      "updateNote": "للشركاء الموجودين لديك، تحلّ كل قيمة في عمود مطابَق محل القيمة المحفوظة، ويشمل ذلك نمط التعاون والهدف ووتيرة المراجعة والمالك والراعي. لا تتغير المرحلة."
     },
     "exportButton": "تصدير CSV"
   },
@@ -482,7 +495,7 @@
   "agreements": {
     "eyebrow": "Reven — الاتفاقيات",
     "title": "الاتفاقيات",
-    "description": "الاتفاقيات التجارية وبنودها المُصدَرة حسب الشراكة.",
+    "description": "الاتفاقيات الخاصة بكل شراكة، مع بنودها وتواريخها.",
     "workspaceDescription": "الحالة والإصدارات وسجل الاعتماد لهذه الاتفاقية.",
     "newAgreementButton": "اتفاقية جديدة",
     "commercialRulesButton": "القواعد التجارية",
@@ -516,19 +529,19 @@
     "selectPartnershipPlaceholder": "اختر شراكة",
     "sourceRefLabel": "المرجع الخارجي",
     "sourceRefHint": "معرّف مستند خارجي أو رابط، إن وُجد.",
-    "availableTransitionsLabel": "الانتقالات المتاحة",
+    "availableTransitionsLabel": "ما يمكنك فعله بعد ذلك",
     "moveTo": "الانتقال إلى {status}",
     "versionsTitle": "الإصدارات",
     "versionsDescription": "الشروط والتواريخ لكل إصدار. اعتماد الإصدار يجعل الاتفاقية سارية.",
     "addVersionButton": "إضافة إصدار",
     "addVersionDescription": "إصدار مسودة — اعتمده لاحقًا عندما يصبح جاهزًا.",
     "noVersionsTitle": "لا توجد إصدارات بعد",
-    "versionLabel": "الإصدار {number}",
+    "versionLabel": "الإصدار {number, number}",
     "openEnded": "غير محدد النهاية",
     "editButton": "تعديل",
     "approveButton": "اعتماد",
-    "editVersionTitle": "تعديل الإصدار {number}",
-    "editVersionDescription": "يمكنك تعديل المسودة. بعد الاعتماد لا يمكن تغيير الإصدار — أنشئ إصدارًا جديدًا.",
+    "editVersionTitle": "تعديل الإصدار {number, number}",
+    "editVersionDescription": "يمكنك تعديل المسودة. بعد الاعتماد لا يمكن تغيير الإصدار، فأنشئ إصدارًا جديدًا.",
     "termsLabel": "البنود",
     "effectiveFromLabel": "ساري من",
     "effectiveToLabel": "ساري حتى",
@@ -539,12 +552,38 @@
     "forbidden": {
       "title": "الوصول مطلوب",
       "description": "اسأل مالكًا أو مسؤولًا أو تنفيذيًا أو مديرًا أو مراجِعًا في هذه المؤسسة إذا كنت بحاجة إلى الوصول إلى الاتفاقيات."
+    },
+    "endBeforeStartError": "لا يمكن أن يسبق تاريخ الانتهاء تاريخ البدء.",
+    "ownEditNotice": "عدّلتَ هذا الإصدار، لذلك يجب أن يعتمده شخص آخر.",
+    "approveConfirm": {
+      "title": "اعتماد الإصدار {number, number}؟",
+      "description": "بعد الاعتماد لا يمكن تعديل هذا الإصدار. لتغيير أي شيء لاحقًا، أضف إصدارًا جديدًا.",
+      "closesEarlier": "الإصدار {number, number} بلا تاريخ انتهاء. سينتهي في {date}، أي في اليوم السابق لبدء هذا الإصدار.",
+      "confirm": "اعتماد الإصدار"
+    },
+    "transitionConfirm": {
+      "reasonLabel": "السبب (اختياري)",
+      "SUSPENDED": {
+        "title": "تعليق هذه الاتفاقية؟",
+        "description": "لن تكون الاتفاقية سارية حتى يعيد أحدهم تفعيلها.",
+        "confirm": "تعليق الاتفاقية"
+      },
+      "EXPIRED": {
+        "title": "تعيين هذه الاتفاقية كمنتهية؟",
+        "description": "هذا الإجراء نهائي. لا يمكن إعادة فتح اتفاقية منتهية أو إضافة إصدارات إليها.",
+        "confirm": "تعيين كمنتهية"
+      },
+      "TERMINATED": {
+        "title": "إنهاء هذه الاتفاقية؟",
+        "description": "هذا الإجراء نهائي. لا يمكن إعادة فتح اتفاقية مُنهاة أو إضافة إصدارات إليها.",
+        "confirm": "إنهاء الاتفاقية"
+      }
     }
   },
   "commercialRules": {
     "eyebrow": "Reven — القواعد التجارية",
     "title": "القواعد التجارية",
-    "description": "قواعد الأهلية والإسناد على مستوى المؤسسة، المستخدمة لتقييم مطالبات الإيرادات.",
+    "description": "قواعد تسري على مؤسستك كلها: أي مطالبات الإيرادات مؤهلة، ولمن يُنسب الفضل فيها.",
     "newRuleButton": "قاعدة جديدة",
     "backButton": "الرجوع إلى القواعد التجارية",
     "backToAgreementsButton": "الرجوع إلى الاتفاقيات",
@@ -572,15 +611,15 @@
     "typeLabel": "النوع",
     "selectTypePlaceholder": "اختر نوعًا",
     "versionsTitle": "الإصدارات",
-    "versionsDescription": "الشروط والأولوية وتواريخ السريان، حسب الإصدار.",
+    "versionsDescription": "الشروط والأولوية والتواريخ لكل إصدار.",
     "addVersionButton": "إضافة إصدار",
     "addVersionDescription": "إصدار مسودة — اعتمده لاحقًا بعد اختباره.",
     "noVersionsTitle": "لا توجد إصدارات بعد",
-    "versionLabel": "الإصدار {number}",
-    "editVersionTitle": "تعديل الإصدار {number}",
-    "editVersionDescription": "يمكنك تعديل المسودة. بعد الاعتماد لا يمكن تغيير الإصدار — أنشئ إصدارًا جديدًا.",
+    "versionLabel": "الإصدار {number, number}",
+    "editVersionTitle": "تعديل الإصدار {number, number}",
+    "editVersionDescription": "يمكنك تعديل المسودة. بعد الاعتماد لا يمكن تغيير الإصدار، فأنشئ إصدارًا جديدًا.",
     "precedenceLabel": "الأولوية",
-    "precedenceHint": "تحدد القاعدة المطبَّقة عند إمكانية مطابقة أكثر من واحدة.",
+    "precedenceHint": "تحدد القاعدة التي تُطبَّق عند مطابقة أكثر من قاعدة.",
     "openEnded": "غير محدد النهاية",
     "editButton": "تعديل",
     "approveButton": "اعتماد",
@@ -589,16 +628,16 @@
     "effectiveToLabel": "ساري حتى",
     "effectiveToHint": "اتركه فارغًا إذا كان غير محدد النهاية.",
     "combinatorLabel": "دمج الشروط باستخدام",
-    "combinatorAnd": "AND — يجب أن تتحقق كل الشروط",
-    "combinatorOr": "OR — يكفي تحقق أي شرط",
+    "combinatorAnd": "يجب أن تتحقق كل الشروط",
+    "combinatorOr": "يكفي أن يتحقق شرط واحد",
     "conditionsLabel": "الشروط",
     "fieldLabel": "الحقل",
-    "operatorLabel": "العملية",
+    "operatorLabel": "المقارنة",
     "valueLabel": "القيمة",
     "removeConditionButton": "إزالة الشرط",
     "addConditionButton": "إضافة شرط",
-    "definitionLabel": "التعريف",
-    "testDialogDescription": "شغِّل هذا الإصدار مقابل حالات نموذجية قبل اعتماده (RULE-02).",
+    "definitionLabel": "تنطبق عندما",
+    "testDialogDescription": "جرّب هذا الإصدار على حالات نموذجية قبل اعتماده.",
     "sampleCasesLabel": "الحالات النموذجية (JSON)",
     "sampleCasesHint": "مصفوفة JSON من كائنات، كل منها يتضمن label و input و expectedResult.",
     "sampleCaseLabel": "حالة نموذجية",
@@ -609,13 +648,29 @@
     "testPassed": "نجح",
     "testFailed": "فشل",
     "unlabeledCase": "حالة",
-    "expectedActual": "المتوقَّع {expected}، والفعلي {actual}",
+    "expectedActual": "المتوقَّع: {expected}، والفعلي: {actual}",
     "forbidden": {
       "title": "الوصول مطلوب",
       "description": "اسأل مالكًا أو مسؤولًا أو تنفيذيًا أو مديرًا أو مراجِعًا في هذه المؤسسة إذا كنت بحاجة إلى الوصول إلى القواعد التجارية."
     },
-    "conditionValueError": "لا يمكن مقارنة قيمة \"{field}\" بهذه الطريقة. استخدم رقمًا مع أكبر من أو أصغر من.",
-    "conditionValueHint": "تُقرأ الأرقام وtrue وfalse بنوعها. ضع القيمة بين علامتي \"اقتباس\" لتُعامل كنص."
+    "conditionValueError": "لا يمكن مقارنة قيمة \"{field}\" بهذه الطريقة. استخدم رقمًا مع «أكبر من» أو «لا يقل عن» أو «أصغر من» أو «لا يزيد على».",
+    "conditionValueHint": "تُقرأ الأرقام وtrue وfalse بنوعها. ضع القيمة بين علامتي \"اقتباس\" لتُعامل كنص.",
+    "and": "و",
+    "or": "أو",
+    "operator": {
+      "eq": "يساوي",
+      "ne": "لا يساوي",
+      "gt": "أكبر من",
+      "gte": "لا يقل عن",
+      "lt": "أصغر من",
+      "lte": "لا يزيد على",
+      "in": "ضمن",
+      "contains": "يحتوي على"
+    },
+    "matched": "مطابقة",
+    "notMatched": "عدم مطابقة",
+    "endBeforeStartError": "لا يمكن أن يسبق تاريخ الانتهاء تاريخ البدء.",
+    "ownEditNotice": "عدّلتَ هذا الإصدار، لذلك يجب أن يعتمده شخص آخر."
   },
   "reviews": {
     "eyebrow": "Reven — المراجعات",
@@ -808,12 +863,12 @@
   "audit": {
     "eyebrow": "Reven — التدقيق",
     "title": "التدقيق",
-    "description": "كل حدث جوهري عبر هذه المؤسسة — من فعل ماذا، وعلى ماذا، ومتى.",
-    "scopedNotice": "تشاهد فقط الأحداث التي كنت أنت الفاعل فيها.",
+    "description": "ما الذي تغيّر في مؤسستك، ومن غيّره، ومتى.",
+    "scopedNotice": "تظهر لك التغييرات التي أجريتها بنفسك فقط.",
     "timeHeader": "الوقت",
-    "actorHeader": "الفاعل",
+    "actorHeader": "الشخص",
     "actionHeader": "الإجراء",
-    "objectHeader": "الكائن",
+    "objectHeader": "السجل",
     "objectTypeLabel": "نوع السجل",
     "objectTypePlaceholder": "مثال: Outcome",
     "objectIdLabel": "معرّف السجل",
@@ -821,15 +876,15 @@
     "actionPlaceholder": "مثال: outcome_verified",
     "fromLabel": "من",
     "toLabel": "إلى",
-    "correlationLabel": "معرّف الترابط",
-    "anyActorOption": "أي فاعل",
+    "correlationLabel": "معرّف الطلب",
+    "anyActorOption": "أي شخص",
     "noneOption": "— بلا —",
     "clearFilters": "مسح عوامل التصفية",
     "search": "بحث",
     "loadMore": "تحميل المزيد",
     "genericError": "حدث خطأ ما. حاول مرة أخرى.",
     "emptyTitle": "لم يُعثر على أحداث",
-    "emptyDescription": "جرِّب توسيع عوامل التصفية، أو راجع الصفحة بعد التغيير الجوهري التالي.",
+    "emptyDescription": "جرّب توسيع عوامل التصفية، أو عد إلى هذه الصفحة بعد التغيير التالي.",
     "beforeLabel": "قبل",
     "afterLabel": "بعد",
     "forbidden": {
@@ -837,12 +892,13 @@
       "description": "اسأل مالكًا أو مسؤولًا أو تنفيذيًا أو مديرًا أو مراجعًا في هذه المؤسسة إذا كنت بحاجة إلى الوصول إلى سجل التدقيق."
     },
     "exportButton": "تصدير CSV",
-    "close": "إغلاق"
+    "close": "إغلاق",
+    "exporting": "جارٍ تجهيز الملف…"
   },
   "administration": {
     "eyebrow": "Reven — الإدارة",
     "title": "الأعضاء والدعوات",
-    "description": "ادعُ الزملاء، وحدّد الأدوار، وعلّق الوصول — للمالك/المسؤول فقط.",
+    "description": "ادعُ زملاءك، وحدّد أدوارهم، وأدر وصولهم.",
     "inviteButton": "دعوة عضو",
     "membersSectionTitle": "الأعضاء",
     "invitationsSectionTitle": "الدعوات المعلّقة",
@@ -859,20 +915,53 @@
     "reactivateAction": "إعادة التفعيل",
     "revokeAction": "إلغاء",
     "memberUpdateErrorTitle": "تعذّر تحديث هذا العضو",
-    "invitationErrorTitle": "تعذّر تحديث هذه الدعوة",
-    "lastOwnerError": "يجب أن يكون للمؤسسة دائمًا مالك نشِط واحد على الأقل.",
     "genericError": "حدث خطأ ما. حاول مرة أخرى.",
     "inviteDialogTitle": "دعوة زميل",
     "inviteDialogDescription": "سيحصلون على رابط لإعداد حسابهم والانضمام إلى هذه المؤسسة.",
     "emailLabel": "البريد الإلكتروني",
-    "inviteConflictError": "لا يمكن دعوة هذا الشخص الآن — قد يكون لديه حساب بالفعل أو دعوة معلّقة.",
     "cancel": "إلغاء",
     "sendInvite": "إرسال الدعوة",
     "inviting": "جارٍ الإرسال…",
     "forbidden": {
       "title": "يتطلب صلاحية مالك أو مسؤول",
       "description": "اسأل مالك أو مسؤول هذه المؤسسة إذا كنت بحاجة إلى الوصول إلى الأعضاء والدعوات."
-    }
+    },
+    "memberLeft": "{name} (لم يعد نشطًا)",
+    "roleOf": "دور {name}",
+    "removeAction": "إزالة",
+    "invitationPending": "بانتظار القبول",
+    "invitationExpired": "انتهت صلاحيتها",
+    "invitationExpiresOn": "تنتهي صلاحيتها في {date}",
+    "invitationExpiredHint": "أرسل دعوة جديدة للمحاولة مرة أخرى.",
+    "emailInvalidError": "أدخل عنوان بريد إلكتروني صحيحًا، مثل name@company.com.",
+    "suspendConfirm": {
+      "title": "تعليق وصول {name}؟",
+      "description": "سيُوقف وصول هذا العضو إلى المؤسسة فورًا. يمكنك إعادة تفعيله في أي وقت.",
+      "confirm": "تعليق العضو"
+    },
+    "removeConfirm": {
+      "title": "إزالة {name}؟",
+      "description": "سيُوقف وصول هذا العضو فورًا ولن يظهر في هذه القائمة. يبقى اسمه على السجلات التي عمل عليها. لإعادته، أرسل إليه دعوة جديدة.",
+      "confirm": "إزالة العضو"
+    },
+    "revokeConfirm": {
+      "title": "إلغاء هذه الدعوة؟",
+      "description": "سيتوقف رابط دعوة {email} عن العمل. لدعوته لاحقًا، أرسل دعوة جديدة.",
+      "confirm": "إلغاء الدعوة"
+    },
+    "inviteLink": {
+      "title": "شارك رابط الدعوة",
+      "description": "لم يُضبط إرسال البريد هنا، لذلك لم تُرسل أي رسالة إلى {email}. أرسل إليه هذا الرابط على انفراد، فكل من يملكه يستطيع الانضمام بهذه الدعوة.",
+      "label": "رابط الدعوة",
+      "copy": "نسخ الرابط",
+      "copied": "تم نسخ الرابط.",
+      "copyFailed": "تعذّر نسخ الرابط. الرابط محدَّد الآن، ويمكنك نسخه بنفسك."
+    },
+    "restored": {
+      "title": "تمت استعادة العضو",
+      "description": "كان {email} عضوًا من قبل، لذلك عاد إلى هذه المؤسسة الآن بدور {role}. يمكنه تسجيل الدخول بحسابه الحالي."
+    },
+    "done": "تم"
   },
   "ecosystem": {
     "eyebrow": "المنظومة",

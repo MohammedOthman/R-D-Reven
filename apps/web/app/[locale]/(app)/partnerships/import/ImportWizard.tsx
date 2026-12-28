@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import { useTranslations } from 'next-intl';
+import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { Upload, Download, ArrowLeft } from 'lucide-react';
 import {
   PageHeader,
@@ -23,13 +23,6 @@ import {
   StatusBadge,
   DataTable,
   type DataTableColumn,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogClose,
   useToast,
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
@@ -39,9 +32,15 @@ import {
   updateImportRow,
   commitImport,
 } from '@/src/lib/imports/client';
-import { ApiError } from '@/src/lib/api/error';
+import { ConfirmDialog } from '@/src/components/ConfirmDialog';
+import { FormError } from '@/src/components/FormError';
+import { describeApiError } from '@/src/lib/api/translate-error';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useTablePaging } from '@/src/lib/table-paging';
 import {
   IMPORT_TARGET_FIELDS,
+  canForceRow,
+  isForcedRow,
   type ImportBatch,
   type ImportFieldMapping,
   type ImportRow,
@@ -65,14 +64,12 @@ const DISPOSITION_TONE: Record<
   REJECT: 'alert',
 };
 
-function rowSummary(row: ImportRow, mapping: ImportFieldMapping): string {
-  const legalCol = mapping.legalName;
-  const name = legalCol ? row.rawData[legalCol] : undefined;
-  return name?.trim() || `Row ${row.rowNumber}`;
-}
-
 export function ImportWizard({ tenantId }: { tenantId: string }) {
   const t = useTranslations('partnerships.import');
+  const locale = useLocale();
+  const format = useFormatter();
+  const apiErrorMessage = useApiErrorMessage();
+  const paging = useTablePaging();
   const router = useRouter();
   const { toast } = useToast();
 
@@ -86,19 +83,9 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
     >,
   );
   const [busy, setBusy] = useState(false);
+  const [busyRowId, setBusyRowId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmingCommit, setConfirmingCommit] = useState(false);
-
-  const errorMessage = (err: unknown) => {
-    if (err instanceof ApiError) {
-      if (err.body.code === 'CONFLICT') return t('conflictError');
-      if (err.body.code === 'PAYLOAD_TOO_LARGE') return t('fileTooLargeError');
-      if (err.body.code === 'UNSUPPORTED_MEDIA_TYPE' || err.body.code === 'UNPROCESSABLE_ENTITY') {
-        return err.body.message;
-      }
-    }
-    return t('genericError');
-  };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     setFile(e.target.files?.[0] ?? null);
@@ -121,7 +108,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
       setMapping(auto);
       setStep('mapping');
     } catch (err) {
-      setError(errorMessage(err));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setBusy(false);
     }
@@ -144,7 +131,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
       setBatch(mapped);
       setStep('preview');
     } catch (err) {
-      setError(errorMessage(err));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setBusy(false);
     }
@@ -153,6 +140,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
   const handleForceCreate = async (row: ImportRow) => {
     if (!batch) return;
     setBusy(true);
+    setBusyRowId(row.id);
     try {
       const { batch: updated } = await updateImportRow(
         tenantId,
@@ -162,28 +150,49 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
       );
       setBatch(updated);
     } catch (err) {
-      toast({ title: t('genericErrorTitle'), description: errorMessage(err), variant: 'error' });
+      toast({
+        title: t('genericErrorTitle'),
+        description: apiErrorMessage(err, t('genericError')),
+        variant: 'error',
+      });
     } finally {
       setBusy(false);
     }
   };
 
   const handleCommit = async () => {
-    if (!batch) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { batch: committed } = await commitImport(tenantId, batch.id);
-      setBatch(committed);
-      setConfirmingCommit(false);
-      setStep('results');
-    } catch (err) {
-      setError(errorMessage(err));
-      setConfirmingCommit(false);
-    } finally {
-      setBusy(false);
-    }
+    const { batch: committed } = await commitImport(tenantId, batch!.id);
+    setBatch(committed);
+    setStep('results');
   };
+
+  const backToMapping = () => {
+    setError(null);
+    setStep('mapping');
+  };
+
+  const partnerName = (row: ImportRow) => {
+    const column = batch?.fieldMapping?.legalName;
+    return (
+      (column && row.rawData[column]?.trim()) ||
+      t('preview.rowFallback', { number: format.number(row.rowNumber) })
+    );
+  };
+
+  const rowReason = (row: ImportRow) =>
+    describeApiError(
+      {
+        message: row.matchReason ?? row.rejectReason ?? '—',
+        reason: row.reasonCode ?? undefined,
+        params: row.reasonParams ?? undefined,
+      },
+      locale,
+    ) ?? '—';
+
+  // The batch counts rows as the file was read. A skipped row the reader chose
+  // to add anyway will be added, so count it there.
+  const forced = batch?.rows.filter(isForcedRow).length ?? 0;
+  const toCreate = (batch?.createdCount ?? 0) + forced;
 
   const steps = [
     { id: 'upload', label: t('steps.upload') },
@@ -204,34 +213,47 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
 
   const columns: DataTableColumn<ImportRow>[] = batch
     ? [
-        { key: 'rowNumber', header: t('preview.rowHeader'), render: (r) => r.rowNumber },
+        {
+          key: 'rowNumber',
+          header: t('preview.rowHeader'),
+          render: (r) => format.number(r.rowNumber),
+        },
         {
           key: 'summary',
           header: t('preview.valueHeader'),
-          render: (r) => rowSummary(r, batch.fieldMapping ?? {}),
+          render: partnerName,
         },
         {
           key: 'disposition',
           header: t('preview.dispositionHeader'),
-          render: (r) => (
-            <StatusBadge
-              label={t(`preview.disposition.${r.disposition}`)}
-              tone={DISPOSITION_TONE[r.disposition]}
-            />
-          ),
+          render: (r) => {
+            const disposition = isForcedRow(r) ? 'CREATE' : r.disposition;
+            return (
+              <StatusBadge
+                label={t(`preview.disposition.${disposition}`)}
+                tone={DISPOSITION_TONE[disposition]}
+              />
+            );
+          },
         },
         {
           key: 'reason',
           header: t('preview.reasonHeader'),
-          render: (r) => r.matchReason || r.rejectReason || '—',
+          render: rowReason,
         },
         {
           key: 'actions',
           header: '',
           align: 'end' as const,
           render: (r) =>
-            r.disposition === 'SKIP' ? (
-              <Button variant="ghost" size="sm" loading={busy} onClick={() => handleForceCreate(r)}>
+            canForceRow(r) ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={busy && busyRowId === r.id}
+                disabled={busy}
+                onClick={() => handleForceCreate(r)}
+              >
                 {r.forceCreate ? t('preview.undoForceButton') : t('preview.forceCreateButton')}
               </Button>
             ) : null,
@@ -247,7 +269,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
         description={t('description')}
         actions={
           <Button variant="ghost" onClick={() => router.push('/partnerships')} className="gap-1.5">
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
             {t('backButton')}
           </Button>
         }
@@ -255,7 +277,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
 
       <StepChips steps={steps} currentStepId={step} completedStepIds={completedStepIds} />
 
-      {error && <p className="text-status-alert text-sm">{error}</p>}
+      <FormError message={error} />
 
       {step === 'upload' && (
         <Card>
@@ -317,6 +339,7 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
                   </Select>
                 </FormField>
               ))}
+              <p className="text-muted-body col-span-2 text-sm">{t('updateNote')}</p>
             </CardContent>
             <CardFooter className="justify-end">
               <Button type="submit" disabled={mapping.legalName === NONE} loading={busy}>
@@ -330,16 +353,13 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
       {step === 'preview' && batch && (
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap gap-3">
-            <StatusBadge
-              label={t('preview.summary.create', { count: batch.createdCount })}
-              tone="positive"
-            />
+            <StatusBadge label={t('preview.summary.create', { count: toCreate })} tone="positive" />
             <StatusBadge
               label={t('preview.summary.update', { count: batch.updatedCount })}
               tone="accent"
             />
             <StatusBadge
-              label={t('preview.summary.skip', { count: batch.skippedCount })}
+              label={t('preview.summary.skip', { count: batch.skippedCount - forced })}
               tone="caution"
             />
             <StatusBadge
@@ -353,7 +373,10 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
             data={batch.rows}
             getRowId={(r) => r.id}
             emptyTitle={t('preview.emptyTitle')}
+            {...paging}
           />
+
+          {batch.updatedCount > 0 && <p className="text-muted-body text-sm">{t('updateNote')}</p>}
 
           <div className="flex items-center justify-between">
             {batch.rejectedCount > 0 && rejectedHref ? (
@@ -369,9 +392,15 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
             ) : (
               <span />
             )}
-            <Button onClick={() => setConfirmingCommit(true)} loading={busy}>
-              {t('preview.commitButton')}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" disabled={busy} onClick={backToMapping} className="gap-1.5">
+                <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
+                {t('preview.backToMapping')}
+              </Button>
+              <Button onClick={() => setConfirmingCommit(true)} disabled={busy}>
+                {t('preview.commitButton')}
+              </Button>
+            </div>
           </div>
         </div>
       )}
@@ -384,19 +413,19 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
             <StatusBadge
-              label={t('preview.summary.create', { count: batch.createdCount })}
+              label={t('results.summary.create', { count: batch.createdCount })}
               tone="positive"
             />
             <StatusBadge
-              label={t('preview.summary.update', { count: batch.updatedCount })}
+              label={t('results.summary.update', { count: batch.updatedCount })}
               tone="accent"
             />
             <StatusBadge
-              label={t('preview.summary.skip', { count: batch.skippedCount })}
+              label={t('results.summary.skip', { count: batch.skippedCount })}
               tone="caution"
             />
             <StatusBadge
-              label={t('preview.summary.reject', { count: batch.rejectedCount })}
+              label={t('results.summary.reject', { count: batch.rejectedCount })}
               tone="alert"
             />
           </CardContent>
@@ -419,30 +448,19 @@ export function ImportWizard({ tenantId }: { tenantId: string }) {
         </Card>
       )}
 
-      <Dialog open={confirmingCommit} onOpenChange={setConfirmingCommit}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('commitConfirm.title')}</DialogTitle>
-            <DialogDescription>
-              {batch &&
-                t('commitConfirm.description', {
-                  create: batch.createdCount,
-                  update: batch.updatedCount,
-                })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="ghost">
-                {t('commitConfirm.cancel')}
-              </Button>
-            </DialogClose>
-            <Button onClick={handleCommit} loading={busy}>
-              {t('commitConfirm.confirm')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {confirmingCommit && batch && (
+        <ConfirmDialog
+          title={t('commitConfirm.title')}
+          description={t('commitConfirm.description', {
+            create: toCreate,
+            update: batch.updatedCount,
+          })}
+          confirmLabel={t('commitConfirm.confirm')}
+          destructive={false}
+          onConfirm={handleCommit}
+          onClose={() => setConfirmingCommit(false)}
+        />
+      )}
     </div>
   );
 }

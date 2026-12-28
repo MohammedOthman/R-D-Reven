@@ -52,6 +52,8 @@ export interface CommercialRuleVersion {
   approvalStatus: ApprovalStatus;
   approvedById: string | null;
   approvedAt: string | null;
+  /** Everyone who wrote part of this version. They may not approve it. */
+  contentEditorIds: string[];
   testResults: RuleTestResults | null;
   version: number;
   createdAt: string;

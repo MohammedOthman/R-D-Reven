@@ -1,9 +1,7 @@
 'use client';
 
-import { apiFetch } from '../api/client';
+import { apiDownload, apiFetch } from '../api/client';
 import type { AuditEvent, AuditEventFilters } from './types';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
 function filterQuery(filters: AuditEventFilters): string {
   const params = new URLSearchParams();
@@ -20,8 +18,12 @@ export function listAuditEvents(tenantId: string, filters: AuditEventFilters) {
   );
 }
 
-/** AUD-03 / RPT-02 — the same filters the search above applies, so the export always matches the current view. */
-export function auditExportUrl(tenantId: string, filters: AuditEventFilters): string {
+/**
+ * AUD-03 / RPT-02 — the same filters the search above applies, so the export
+ * always matches the current view. Fetched rather than linked to: a result too
+ * large to export is refused, and that answer belongs on the page.
+ */
+export function downloadAuditExport(tenantId: string, filters: AuditEventFilters): Promise<Blob> {
   const query = filterQuery(filters);
-  return `${API_URL}/tenants/${tenantId}/audit-events/export.csv${query ? `?${query}` : ''}`;
+  return apiDownload(`/tenants/${tenantId}/audit-events/export.csv${query ? `?${query}` : ''}`);
 }
