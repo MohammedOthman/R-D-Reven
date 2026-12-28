@@ -47,6 +47,9 @@ jobs:
       - name: Migrations match the schema
         run: pnpm --filter @revn/db exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - run: pnpm format:check
-      - run: pnpm exec turbo run lint typecheck test build --env-mode=loose
+      - run: pnpm exec turbo run lint typecheck --env-mode=loose
+      # Apart from the build, which takes every core and starves the race tests.
+      - run: pnpm exec turbo run test --env-mode=loose --concurrency=1
+      - run: pnpm exec turbo run build --env-mode=loose
       - name: No known critical or high advisories
         run: pnpm audit --prod --audit-level high
