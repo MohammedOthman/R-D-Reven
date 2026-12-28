@@ -1,5 +1,6 @@
-import { IsDateString, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRealDate } from '../../../../common/validators';
 
 export class CreateAgreementVersionDto {
   @ApiPropertyOptional()
@@ -14,11 +15,11 @@ export class CreateAgreementVersionDto {
   terms?: string;
 
   @ApiProperty()
-  @IsDateString()
+  @IsRealDate()
   effectiveFrom!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   effectiveTo?: string;
 }

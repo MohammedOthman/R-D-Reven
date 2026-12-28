@@ -1,5 +1,7 @@
-import { IsDateString, IsInt, IsObject, IsOptional } from 'class-validator';
+import { IsInt, IsObject, IsOptional, Max, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { MAX_INT4, MIN_INT4 } from '../../../../common/limits';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 
 export class CreateCommercialRuleVersionDto {
   /** { combinator: 'AND' | 'OR', conditions: [{ field, operator, value }] } — validated in the service against the approved operator catalog (RULE-01). */
@@ -8,16 +10,18 @@ export class CreateCommercialRuleVersionDto {
   definition!: Record<string, unknown>;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsInt()
+  @Min(MIN_INT4)
+  @Max(MAX_INT4)
   precedence?: number;
 
   @ApiProperty()
-  @IsDateString()
+  @IsRealDate()
   effectiveFrom!: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   effectiveTo?: string;
 }

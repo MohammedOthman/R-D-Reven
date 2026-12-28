@@ -16,9 +16,18 @@ const agreementVersionFindMany = vi.fn();
 const agreementVersionCreate = vi.fn();
 const agreementVersionUpdate = vi.fn();
 const membershipFindFirst = vi.fn();
+const membershipCount = vi.fn();
+const auditCreate = vi.fn();
 const txClient = {
-  agreement: { update: (...args: unknown[]) => agreementUpdate(...args) },
+  $queryRaw: async () => [{}],
+  initiative: { findFirst: (...args: unknown[]) => initiativeFindFirst(...args) },
+  agreement: {
+    findFirst: (...args: unknown[]) => agreementFindFirst(...args),
+    update: (...args: unknown[]) => agreementUpdate(...args),
+  },
   agreementVersion: {
+    findFirst: (...args: unknown[]) => agreementVersionFindFirst(...args),
+    create: (...args: unknown[]) => agreementVersionCreate(...args),
     findMany: (...args: unknown[]) => agreementVersionFindMany(...args),
     update: (...args: unknown[]) => agreementVersionUpdate(...args),
   },
@@ -48,7 +57,11 @@ vi.mock('@revn/db', () => ({
       create: (...args: unknown[]) => agreementVersionCreate(...args),
       update: (...args: unknown[]) => agreementVersionUpdate(...args),
     },
-    membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
+    membership: {
+      findFirst: (...args: unknown[]) => membershipFindFirst(...args),
+      count: (...args: unknown[]) => membershipCount(...args),
+    },
+    auditEvent: { create: (...args: unknown[]) => auditCreate(...args) },
     $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => transaction(run),
   },
   Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError },
@@ -77,6 +90,7 @@ function agreementVersion(overrides: Record<string, unknown> = {}) {
     initiativeId: null,
     versionNumber: 1,
     terms: null,
+    contentEditorIds: ['drafter-1'],
     effectiveFrom: new Date('2026-01-01'),
     effectiveTo: null,
     approvalStatus: 'DRAFT',
@@ -349,6 +363,44 @@ describe('AgreementsService.updateVersion — RBAC, immutability and overlap', (
         'user-1',
       ),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
+  });
+
+  it('refuses an approval by anyone who wrote the text, while someone else could approve', async () => {
+    agreementVersionFindFirst.mockResolvedValue(
+      agreementVersion({ contentEditorIds: ['drafter-1', 'user-1'] }),
+    );
+    membershipFindFirst.mockResolvedValue({ role: 'ADMIN' });
+    agreementFindFirst.mockResolvedValue(agreement({ status: 'IN_REVIEW' }));
+    membershipCount.mockResolvedValue(1);
+    const service = new AgreementsService();
+
+    await expect(
+      service.updateVersion(
+        'tenant-1',
+        'agreement-1',
+        'version-1',
+        { version: 1, approvalStatus: 'APPROVED' },
+        'user-1',
+      ),
+    ).rejects.toMatchObject({ response: { reason: 'commercial.ownDraft' } });
+    expect(agreementUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a stale page before anything is written', async () => {
+    agreementVersionFindFirst.mockResolvedValue(agreementVersion({ version: 2 }));
+    membershipFindFirst.mockResolvedValue({ role: 'MANAGER' });
+    const service = new AgreementsService();
+
+    await expect(
+      service.updateVersion(
+        'tenant-1',
+        'agreement-1',
+        'version-1',
+        { version: 1, terms: 'New terms' },
+        'user-1',
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(agreementVersionUpdate).not.toHaveBeenCalled();
   });
 
   it('maps a version mismatch on plain edit to ConflictException', async () => {

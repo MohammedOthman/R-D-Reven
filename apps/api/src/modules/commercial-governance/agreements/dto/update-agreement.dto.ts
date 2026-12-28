@@ -1,5 +1,7 @@
-import { IsIn, IsInt, IsOptional, IsString, Min, MaxLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { MAX_INT4 } from '../../../../common/limits';
+import { IsOmittable } from '../../../../common/validators';
 
 const SETTABLE_STATUSES = [
   'IN_REVIEW',
@@ -16,10 +18,11 @@ export class UpdateAgreementDto {
   @ApiProperty()
   @IsInt()
   @Min(1)
+  @Max(MAX_INT4)
   version!: number;
 
   @ApiPropertyOptional({ enum: SETTABLE_STATUSES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(SETTABLE_STATUSES)
   status?: SettableStatus;
 
