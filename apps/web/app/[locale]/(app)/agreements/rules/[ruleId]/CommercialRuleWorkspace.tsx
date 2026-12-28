@@ -1,10 +1,10 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDate, useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useTranslations } from 'next-intl';
+import { useFormatter, useTranslations } from 'next-intl';
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import {
   PageHeader,
@@ -43,7 +43,17 @@ import {
   conditionValueToInput,
   parseConditionValue,
 } from '@/src/lib/commercial-rules/condition-value';
-import { ApiError } from '@/src/lib/api/error';
+import { ApproveVersionDialog } from '@/src/components/ApproveVersionDialog';
+import { DialogOpener } from '@/src/components/DialogOpener';
+import { FormError } from '@/src/components/FormError';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useRefresh } from '@/src/lib/use-refresh';
+import {
+  VERSION_APPROVE_ROLES,
+  endsBeforeStart,
+  mayApprove,
+} from '@/src/lib/agreements/version-approval';
+import type { MemberSummary } from '@/src/lib/members/types';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import {
   RULE_OPERATORS,
@@ -55,57 +65,42 @@ import {
 } from '@/src/lib/commercial-rules/types';
 
 const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
-const APPROVE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'REVIEWER'];
-
-function errorMessage(err: unknown, fallback: string): string {
-  if (
-    err instanceof ApiError &&
-    (err.body.code === 'CONFLICT' ||
-      err.body.code === 'UNPROCESSABLE_ENTITY' ||
-      err.body.code === 'FORBIDDEN')
-  ) {
-    return err.body.message;
-  }
-  return fallback;
-}
 
 export function CommercialRuleWorkspace({
   tenantId,
   initialRule,
+  members,
   currentRole,
+  currentUserId,
 }: {
   tenantId: string;
   initialRule: CommercialRule;
+  members: MemberSummary[];
   currentRole: MembershipRole;
+  currentUserId: string;
 }) {
   const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
+  const format = useFormatter();
   const t = useTranslations('commercialRules');
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
-  const canApprove = APPROVE_ROLES.includes(currentRole);
+  const canApprove = VERSION_APPROVE_ROLES.includes(currentRole);
 
   const rule = initialRule;
   const versions = [...(rule.versions ?? [])].sort((a, b) => b.versionNumber - a.versionNumber);
   const [versionOpen, setVersionOpen] = useState(false);
   const [editingVersion, setEditingVersion] = useState<CommercialRuleVersion | null>(null);
   const [testingVersion, setTestingVersion] = useState<CommercialRuleVersion | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [approving, setApproving] = useState<CommercialRuleVersion | null>(null);
+  const [busy, refresh] = useRefresh();
 
-  const handleApprove = async (version: CommercialRuleVersion) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await updateCommercialRuleVersion(tenantId, rule.id, version.id, {
-        version: version.version,
-        approvalStatus: 'APPROVED',
-      });
-      router.refresh();
-    } catch (err) {
-      setError(errorMessage(err, t('genericError')));
-    } finally {
-      setBusy(false);
-    }
+  const approve = async (version: CommercialRuleVersion) => {
+    await updateCommercialRuleVersion(tenantId, rule.id, version.id, {
+      version: version.version,
+      approvalStatus: 'APPROVED',
+    });
+    refresh();
   };
 
   return (
@@ -120,13 +115,11 @@ export function CommercialRuleWorkspace({
             onClick={() => router.push('/agreements/rules')}
             className="gap-1.5"
           >
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
             {t('backButton')}
           </Button>
         }
       />
-
-      {error && <p className="text-status-alert text-sm">{error}</p>}
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
@@ -135,15 +128,16 @@ export function CommercialRuleWorkspace({
             <CardDescription>{t('versionsDescription')}</CardDescription>
           </div>
           {canWrite && (
-            <Button
+            <DialogOpener
               size="sm"
               variant="secondary"
+              busy={busy}
               onClick={() => setVersionOpen(true)}
               className="gap-1.5"
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addVersionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -161,9 +155,10 @@ export function CommercialRuleWorkspace({
                       {t('versionLabel', { number: v.versionNumber })}
                     </p>
                     <p className="text-muted-body truncate text-xs">
-                      {t('precedenceLabel')}: {v.precedence} · {formatDate(v.effectiveFrom)}
+                      {t('precedenceLabel')}: {format.number(v.precedence)} ·{' '}
+                      {formatDay(v.effectiveFrom)}
                       {' – '}
-                      {v.effectiveTo ? formatDate(v.effectiveTo) : t('openEnded')}
+                      {v.effectiveTo ? formatDay(v.effectiveTo) : t('openEnded')}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -172,27 +167,44 @@ export function CommercialRuleWorkspace({
                       tone={v.approvalStatus === 'APPROVED' ? 'positive' : 'neutral'}
                     />
                     {canWrite && v.approvalStatus === 'DRAFT' && (
-                      <Button variant="ghost" size="sm" onClick={() => setTestingVersion(v)}>
-                        {t('testButton')}
-                      </Button>
-                    )}
-                    {canWrite && v.approvalStatus === 'DRAFT' && (
-                      <Button variant="ghost" size="sm" onClick={() => setEditingVersion(v)}>
-                        {t('editButton')}
-                      </Button>
-                    )}
-                    {canApprove && v.approvalStatus === 'DRAFT' && (
-                      <Button
+                      <DialogOpener
                         variant="ghost"
                         size="sm"
-                        loading={busy}
-                        onClick={() => handleApprove(v)}
+                        busy={busy}
+                        onClick={() => setTestingVersion(v)}
                       >
-                        {t('approveButton')}
-                      </Button>
+                        {t('testButton')}
+                      </DialogOpener>
                     )}
+                    {canWrite && v.approvalStatus === 'DRAFT' && (
+                      <DialogOpener
+                        variant="ghost"
+                        size="sm"
+                        busy={busy}
+                        onClick={() => setEditingVersion(v)}
+                      >
+                        {t('editButton')}
+                      </DialogOpener>
+                    )}
+                    {canApprove &&
+                      v.approvalStatus === 'DRAFT' &&
+                      mayApprove(v, members, currentUserId) && (
+                        <DialogOpener
+                          variant="ghost"
+                          size="sm"
+                          busy={busy}
+                          onClick={() => setApproving(v)}
+                        >
+                          {t('approveButton')}
+                        </DialogOpener>
+                      )}
                   </div>
                 </div>
+                {canApprove &&
+                  v.approvalStatus === 'DRAFT' &&
+                  !mayApprove(v, members, currentUserId) && (
+                    <p className="text-muted-body text-xs">{t('ownEditNotice')}</p>
+                  )}
 
                 <RuleDefinitionSummary definition={v.definition} />
 
@@ -213,8 +225,8 @@ export function CommercialRuleWorkspace({
                             {' '}
                             —{' '}
                             {t('expectedActual', {
-                              expected: String(c.expectedResult),
-                              actual: String(c.actualResult),
+                              expected: t(c.expectedResult ? 'matched' : 'notMatched'),
+                              actual: t(c.actualResult ? 'matched' : 'notMatched'),
                             })}
                           </span>
                         </li>
@@ -227,6 +239,15 @@ export function CommercialRuleWorkspace({
           )}
         </CardContent>
       </Card>
+
+      {approving && (
+        <ApproveVersionDialog
+          version={approving}
+          versions={versions}
+          onConfirm={() => approve(approving)}
+          onClose={() => setApproving(null)}
+        />
+      )}
 
       {canWrite && versionOpen && (
         <VersionDialog
@@ -254,7 +275,7 @@ export function CommercialRuleWorkspace({
           }
           onSaved={() => {
             setVersionOpen(false);
-            router.refresh();
+            refresh();
           }}
         />
       )}
@@ -283,7 +304,7 @@ export function CommercialRuleWorkspace({
           }
           onSaved={() => {
             setEditingVersion(null);
-            router.refresh();
+            refresh();
           }}
         />
       )}
@@ -299,7 +320,7 @@ export function CommercialRuleWorkspace({
           version={testingVersion}
           onSaved={() => {
             setTestingVersion(null);
-            router.refresh();
+            refresh();
           }}
         />
       )}
@@ -316,8 +337,11 @@ function RuleDefinitionSummary({ definition }: { definition: RuleDefinition }) {
       </p>
       <p className="text-ink">
         {definition.conditions
-          .map((c) => `${c.field} ${c.operator} ${conditionValueToInput(c.operator, c.value)}`)
-          .join(` ${definition.combinator} `)}
+          .map(
+            (c) =>
+              `${c.field} ${t(`operator.${c.operator}`)} ${conditionValueToInput(c.operator, c.value)}`,
+          )
+          .join(` ${t(definition.combinator === 'AND' ? 'and' : 'or')} `)}
       </p>
     </div>
   );
@@ -356,6 +380,7 @@ function VersionDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('commercialRules');
+  const apiErrorMessage = useApiErrorMessage();
   const [precedence, setPrecedence] = useState(initialPrecedence);
   const [effectiveFrom, setEffectiveFrom] = useState(initialEffectiveFrom);
   const [effectiveTo, setEffectiveTo] = useState(initialEffectiveTo);
@@ -376,8 +401,10 @@ function VersionDialog({
     setConditions((prev) => prev.map((c, i) => (i === index ? { ...c, ...patch } : c)));
   };
 
+  const datesReversed = endsBeforeStart(effectiveFrom, effectiveTo);
   const canSubmit =
     effectiveFrom &&
+    !datesReversed &&
     conditions.length > 0 &&
     conditions.every((c) => c.field.trim() && c.value.trim());
 
@@ -401,7 +428,7 @@ function VersionDialog({
       await onSubmit({ precedence, effectiveFrom, effectiveTo, definition });
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -416,7 +443,7 @@ function VersionDialog({
             <DialogDescription>{description}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <div className="grid grid-cols-2 gap-4">
             <FormField id="rule-version-effective-from" label={t('effectiveFromLabel')}>
@@ -431,6 +458,7 @@ function VersionDialog({
               id="rule-version-effective-to"
               label={t('effectiveToLabel')}
               hint={t('effectiveToHint')}
+              error={datesReversed ? t('endBeforeStartError') : undefined}
             >
               <DateInput
                 id="rule-version-effective-to"
@@ -489,7 +517,7 @@ function VersionDialog({
                     <SelectContent>
                       {RULE_OPERATORS.map((op) => (
                         <SelectItem key={op} value={op}>
-                          {op}
+                          {t(`operator.${op}`)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -561,6 +589,7 @@ function TestVersionDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('commercialRules');
+  const apiErrorMessage = useApiErrorMessage();
   const [casesJson, setCasesJson] = useState(
     JSON.stringify(
       [{ label: t('sampleCaseLabel'), input: { amount: 100 }, expectedResult: true }],
@@ -573,24 +602,25 @@ function TestVersionDialog({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
     setError(null);
+    let cases: Parameters<typeof testCommercialRuleVersion>[3]['cases'];
     try {
-      const cases = JSON.parse(casesJson);
-      if (!Array.isArray(cases) || cases.length === 0) {
-        throw new Error(t('invalidCasesError'));
-      }
+      cases = JSON.parse(casesJson);
+    } catch {
+      setError(t('invalidJsonError'));
+      return;
+    }
+    if (!Array.isArray(cases) || cases.length === 0) {
+      setError(t('invalidCasesError'));
+      return;
+    }
+    setSubmitting(true);
+    try {
       await testCommercialRuleVersion(tenantId, ruleId, version.id, { cases });
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(err.body.message);
-      } else if (err instanceof SyntaxError) {
-        setError(t('invalidJsonError'));
-      } else {
-        setError(err instanceof Error ? err.message : t('genericError'));
-      }
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -605,7 +635,7 @@ function TestVersionDialog({
             <DialogDescription>{t('testDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="test-cases-json" label={t('sampleCasesLabel')} hint={t('sampleCasesHint')}>
             <Textarea

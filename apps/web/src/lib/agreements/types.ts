@@ -1,11 +1,5 @@
 export type AgreementStatus =
-  | 'CAPTURED'
-  | 'IN_REVIEW'
-  | 'EFFECTIVE'
-  | 'AMENDED'
-  | 'SUSPENDED'
-  | 'EXPIRED'
-  | 'TERMINATED';
+  'CAPTURED' | 'IN_REVIEW' | 'EFFECTIVE' | 'AMENDED' | 'SUSPENDED' | 'EXPIRED' | 'TERMINATED';
 
 export const AGREEMENT_STATUSES: AgreementStatus[] = [
   'CAPTURED',
@@ -39,6 +33,8 @@ export interface AgreementVersion {
   id: string;
   agreementId: string;
   initiativeId: string | null;
+  /** Sent with the version because a Reviewer cannot read initiatives. */
+  initiative: { id: string; objective: string } | null;
   versionNumber: number;
   terms: string | null;
   effectiveFrom: string;
@@ -46,6 +42,8 @@ export interface AgreementVersion {
   approvalStatus: ApprovalStatus;
   approvedById: string | null;
   approvedAt: string | null;
+  /** Everyone who wrote part of this version. They may not approve it. */
+  contentEditorIds: string[];
   version: number;
   createdAt: string;
 }

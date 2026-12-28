@@ -25,9 +25,11 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@revn/ui';
-import { listAuditEvents, auditExportUrl } from '@/src/lib/audit/client';
+import { FormError } from '@/src/components/FormError';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { listAuditEvents, downloadAuditExport } from '@/src/lib/audit/client';
 import { dayRange } from '@/src/lib/audit/day-range';
-import { ApiError } from '@/src/lib/api/error';
+import { useMemberLabel } from '@/src/lib/members/use-member-label';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { MemberSummary } from '@/src/lib/members/types';
 import type { AuditEvent, AuditEventFilters } from '@/src/lib/audit/types';
@@ -51,6 +53,8 @@ export function AuditContent({
   const formatDate = useWorkspaceDate();
   const t = useTranslations('audit');
   const timezone = useWorkspaceTimezone();
+  const apiErrorMessage = useApiErrorMessage();
+  const memberLabel = useMemberLabel();
   // What is typed in the form, and what the table on screen was searched with.
   // Paging and exporting must follow the second, or they mix two searches.
   const [filters, setFilters] = useState<AuditEventFilters>(EMPTY_FILTERS);
@@ -58,10 +62,14 @@ export function AuditContent({
   const [events, setEvents] = useState(initialEvents);
   const [nextCursor, setNextCursor] = useState(initialNextCursor);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
 
-  const memberName = (userId: string | null) => members.find((m) => m.id === userId)?.name ?? '—';
+  const memberName = (userId: string | null) => {
+    const member = members.find((m) => m.id === userId);
+    return member ? memberLabel(member) : '—';
+  };
 
   const search = async (draft: AuditEventFilters) => {
     setLoading(true);
@@ -73,7 +81,7 @@ export function AuditContent({
       setEvents(result.events);
       setNextCursor(result.nextCursor);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setLoading(false);
     }
@@ -88,9 +96,26 @@ export function AuditContent({
       setEvents((prev) => [...prev, ...result.events]);
       setNextCursor(result.nextCursor);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const exportCsv = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const url = URL.createObjectURL(await downloadAuditExport(tenantId, applied));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'audit-events.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError(apiErrorMessage(err, t('genericError')));
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -180,7 +205,7 @@ export function AuditContent({
                     <SelectItem value={NONE}>{t('anyActorOption')}</SelectItem>
                     {members.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
-                        {m.name}
+                        {memberLabel(m)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -211,15 +236,16 @@ export function AuditContent({
           }
           actions={
             <>
-              <a
-                href={auditExportUrl(tenantId, applied)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
+              <Button
+                type="button"
+                variant="link"
+                loading={exporting}
+                onClick={exportCsv}
+                className="gap-1.5"
               >
                 <Download className="size-4" aria-hidden="true" />
-                {t('exportButton')}
-              </a>
+                {exporting ? t('exporting') : t('exportButton')}
+              </Button>
               <Button type="button" variant="ghost" onClick={clearFilters}>
                 {t('clearFilters')}
               </Button>
@@ -231,7 +257,7 @@ export function AuditContent({
         />
       </form>
 
-      {error && <p className="text-status-alert text-sm">{error}</p>}
+      <FormError message={error} />
 
       <DataTable
         columns={columns}

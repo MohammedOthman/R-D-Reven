@@ -29,7 +29,9 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createCommercialRule } from '@/src/lib/commercial-rules/client';
-import { ApiError } from '@/src/lib/api/error';
+import { FormError } from '@/src/components/FormError';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { CommercialRule, CommercialRuleType } from '@/src/lib/commercial-rules/types';
 
@@ -47,6 +49,7 @@ export function CommercialRulesContent({
   currentRole: MembershipRole;
 }) {
   const formatDate = useWorkspaceDate();
+  const paging = useTablePaging();
   const t = useTranslations('commercialRules');
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
@@ -79,7 +82,7 @@ export function CommercialRulesContent({
         actions={
           <div className="flex items-center gap-2">
             <Button variant="ghost" onClick={() => router.push('/agreements')} className="gap-1.5">
-              <ArrowLeft className="size-4" aria-hidden="true" />
+              <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
               {t('backToAgreementsButton')}
             </Button>
             {canWrite && (
@@ -99,6 +102,7 @@ export function CommercialRulesContent({
         onRowClick={(r) => router.push(`/agreements/rules/${r.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
+        {...paging}
       />
 
       {canWrite && formOpen && (
@@ -125,6 +129,7 @@ function CreateRuleDialog({
   onCreated: (ruleId: string) => void;
 }) {
   const t = useTranslations('commercialRules');
+  const apiErrorMessage = useApiErrorMessage();
   const [name, setName] = useState('');
   const [type, setType] = useState(NONE);
   const [submitting, setSubmitting] = useState(false);
@@ -143,7 +148,7 @@ function CreateRuleDialog({
       onOpenChange(false);
       onCreated(commercialRule.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -158,7 +163,7 @@ function CreateRuleDialog({
             <DialogDescription>{t('createDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="rule-name" label={t('nameLabel')}>
             <Input id="rule-name" required value={name} onChange={(e) => setName(e.target.value)} />

@@ -15,7 +15,7 @@ export async function getInvitations(tenantId: string): Promise<Invitation[]> {
   return result?.invitations ?? [];
 }
 
-/** Any tenant member with portfolio-read access can call this — used to populate the owner/sponsor picker on a partnership, not for member management. */
+/** Any tenant member with portfolio-read access can call this. It names people on records and fills the owner/sponsor pickers; it is not for member management. Includes people who have left, with their `status`. */
 export async function getMemberDirectory(tenantId: string): Promise<MemberSummary[]> {
   const result = await forwardedGet<{ members: MemberSummary[] }>(
     `/tenants/${tenantId}/members/directory`,

@@ -224,8 +224,6 @@
     "emptyTitle": "No partners yet",
     "emptyDescription": "Add the organizations your team works with to start building the portfolio.",
     "updateErrorTitle": "Couldn't update this partner",
-    "conflictError": "This partner was changed by someone else. Refresh and try again.",
-    "duplicateNameError": "A partner with this legal name already exists.",
     "genericError": "Something went wrong. Please try again.",
     "createDialogTitle": "Add a partner",
     "editDialogTitle": "Edit partner",
@@ -281,8 +279,17 @@
       "confirmMoveTo": "Confirm move to {stage}",
       "start": "Start relationship",
       "save": "Save changes",
-      "reasonRequiredError": "This transition requires a reason.",
-      "duplicateError": "This partner already has a relationship."
+      "reasonRequiredError": "Add a reason first.",
+      "terminateConfirm": {
+        "title": "Terminate the partnership with {partner}?",
+        "description": "This is final. A terminated partnership can't be reopened. You can only archive it.",
+        "confirm": "Terminate partnership"
+      },
+      "archiveConfirm": {
+        "title": "Archive the partnership with {partner}?",
+        "description": "This is final. An archived partnership can't move to any other stage.",
+        "confirm": "Archive partnership"
+      }
     },
     "import": {
       "eyebrow": "Reven — Partnerships",
@@ -291,8 +298,6 @@
       "backButton": "Back to partnerships",
       "genericError": "Something went wrong. Please try again.",
       "genericErrorTitle": "Couldn't update this row",
-      "conflictError": "This import was changed by someone else. Refresh and try again.",
-      "fileTooLargeError": "This file is larger than the 2 MB upload limit.",
       "steps": {
         "upload": "Upload",
         "mapping": "Map columns",
@@ -301,7 +306,7 @@
       },
       "upload": {
         "title": "Upload a CSV file",
-        "description": "Up to 1,000 rows. The first row must be a header row naming each column.",
+        "description": "Up to 1,000 rows and 2 MB. The first row must name each column.",
         "fileLabel": "CSV file",
         "fileHint": "Comma-separated, UTF-8 encoded.",
         "uploadButton": "Upload",
@@ -309,7 +314,7 @@
       },
       "mapping": {
         "title": "Map your columns",
-        "description": "Match each column in your file to a field. {count, plural, one {# row was} other {# rows were}} found — Legal name is the only required field.",
+        "description": "Match each column in your file to a field. {count, plural, one {# row was} other {# rows were}} found. Legal name is the only required field.",
         "notMappedOption": "— Not mapped —",
         "continueButton": "Continue",
         "saving": "Checking…",
@@ -328,7 +333,7 @@
       "preview": {
         "rowHeader": "Row",
         "valueHeader": "Partner",
-        "dispositionHeader": "Outcome",
+        "dispositionHeader": "Result",
         "reasonHeader": "Reason",
         "emptyTitle": "No rows to preview",
         "forceCreateButton": "Create anyway",
@@ -343,27 +348,35 @@
           "REJECT": "Can't import"
         },
         "summary": {
-          "create": "{count} to create",
-          "update": "{count} to update",
-          "skip": "{count} skipped",
-          "reject": "{count} rejected"
-        }
+          "create": "{count, number} to add",
+          "update": "{count, number} to update",
+          "skip": "{count, number} to skip",
+          "reject": "{count, number} can't be imported"
+        },
+        "rowFallback": "Row {number}",
+        "backToMapping": "Back to columns"
       },
       "commitConfirm": {
         "title": "Import these partners?",
-        "description": "{create, plural, one {# partner will be added} other {# partners will be added}} and {update} updated. You can't undo this.",
-        "cancel": "Cancel",
-        "confirm": "Import"
+        "description": "{create, plural, =0 {No partners will be added} one {# partner will be added} other {# partners will be added}} and {update, plural, =0 {none will be updated} one {# will be updated} other {# will be updated}}. You can't undo this.",
+        "confirm": "Import these partners"
       },
       "results": {
         "title": "Import complete",
-        "description": "Here's what happened. Imported partners start as Prospect relationships — activate each one from the Partnerships list.",
-        "doneButton": "Done"
+        "description": "New partners start at the Prospect stage. Open each one from Partnerships to move it forward.",
+        "doneButton": "Done",
+        "summary": {
+          "create": "{count, plural, one {# partner added} other {# partners added}}",
+          "update": "{count, plural, one {# partner updated} other {# partners updated}}",
+          "skip": "{count, plural, one {# row skipped} other {# rows skipped}}",
+          "reject": "{count, plural, one {# row wasn't imported} other {# rows weren't imported}}"
+        }
       },
       "forbidden": {
         "title": "Access required",
         "description": "Ask an owner or admin of this organization if you need to import a CSV file."
-      }
+      },
+      "updateNote": "For partners you already have, every matched column with a value replaces what is saved, including motion, objective, review cadence, owner and sponsor. The stage doesn't change."
     },
     "exportButton": "Export CSV"
   },
@@ -482,7 +495,7 @@
   "agreements": {
     "eyebrow": "Reven — Agreements",
     "title": "Agreements",
-    "description": "Commercial agreements and their versioned terms, by partnership.",
+    "description": "The agreements behind each partnership, with their terms and dates.",
     "workspaceDescription": "Status, versions and approval history for this agreement.",
     "newAgreementButton": "New agreement",
     "commercialRulesButton": "Commercial rules",
@@ -516,19 +529,19 @@
     "selectPartnershipPlaceholder": "Select a partnership",
     "sourceRefLabel": "Source reference",
     "sourceRefHint": "An external document ID or link, if any.",
-    "availableTransitionsLabel": "Available transitions",
+    "availableTransitionsLabel": "What you can do next",
     "moveTo": "Move to {status}",
     "versionsTitle": "Versions",
     "versionsDescription": "The terms and dates for each version. Approving a version puts the agreement in force.",
     "addVersionButton": "Add version",
     "addVersionDescription": "A draft version — approve it separately once it's ready.",
     "noVersionsTitle": "No versions yet",
-    "versionLabel": "Version {number}",
+    "versionLabel": "Version {number, number}",
     "openEnded": "Open-ended",
     "editButton": "Edit",
     "approveButton": "Approve",
-    "editVersionTitle": "Edit version {number}",
-    "editVersionDescription": "Only a draft version can be edited — an approved version is immutable.",
+    "editVersionTitle": "Edit version {number, number}",
+    "editVersionDescription": "You can edit a draft. Once a version is approved it can't be changed, so add a new version instead.",
     "termsLabel": "Terms",
     "effectiveFromLabel": "Effective from",
     "effectiveToLabel": "Effective to",
@@ -539,12 +552,38 @@
     "forbidden": {
       "title": "Access required",
       "description": "Ask an owner, admin, executive, manager or reviewer of this organization if you need access to agreements."
+    },
+    "endBeforeStartError": "The end date can't be before the start date.",
+    "ownEditNotice": "You edited this version, so someone else must approve it.",
+    "approveConfirm": {
+      "title": "Approve version {number, number}?",
+      "description": "Once approved, this version can no longer be edited. To change anything later, add a new version.",
+      "closesEarlier": "Version {number, number} has no end date. It will end on {date}, the day before this version starts.",
+      "confirm": "Approve version"
+    },
+    "transitionConfirm": {
+      "reasonLabel": "Reason (optional)",
+      "SUSPENDED": {
+        "title": "Suspend this agreement?",
+        "description": "It stops being in force until someone makes it effective again.",
+        "confirm": "Suspend agreement"
+      },
+      "EXPIRED": {
+        "title": "Mark this agreement as expired?",
+        "description": "This is final. An expired agreement can't be reopened or given new versions.",
+        "confirm": "Mark as expired"
+      },
+      "TERMINATED": {
+        "title": "Terminate this agreement?",
+        "description": "This is final. A terminated agreement can't be reopened or given new versions.",
+        "confirm": "Terminate agreement"
+      }
     }
   },
   "commercialRules": {
     "eyebrow": "Reven — Commercial rules",
     "title": "Commercial rules",
-    "description": "Tenant-wide eligibility and attribution rules used to evaluate revenue claims.",
+    "description": "Rules for your whole organization: which revenue claims are eligible, and who gets the credit.",
     "newRuleButton": "New rule",
     "backButton": "Back to commercial rules",
     "backToAgreementsButton": "Back to agreements",
@@ -572,15 +611,15 @@
     "typeLabel": "Type",
     "selectTypePlaceholder": "Select a type",
     "versionsTitle": "Versions",
-    "versionsDescription": "Conditions, precedence and effective dates, by version.",
+    "versionsDescription": "The conditions, priority and dates for each version.",
     "addVersionButton": "Add version",
     "addVersionDescription": "A draft version — approve it separately once it's tested and ready.",
     "noVersionsTitle": "No versions yet",
-    "versionLabel": "Version {number}",
-    "editVersionTitle": "Edit version {number}",
-    "editVersionDescription": "Only a draft version can be edited — an approved version is immutable.",
-    "precedenceLabel": "Precedence",
-    "precedenceHint": "Resolves which rule applies when more than one could match.",
+    "versionLabel": "Version {number, number}",
+    "editVersionTitle": "Edit version {number, number}",
+    "editVersionDescription": "You can edit a draft. Once a version is approved it can't be changed, so add a new version instead.",
+    "precedenceLabel": "Priority",
+    "precedenceHint": "Decides which rule applies when more than one matches.",
     "openEnded": "Open-ended",
     "editButton": "Edit",
     "approveButton": "Approve",
@@ -589,16 +628,16 @@
     "effectiveToLabel": "Effective to",
     "effectiveToHint": "Leave blank for open-ended.",
     "combinatorLabel": "Combine conditions with",
-    "combinatorAnd": "AND — every condition must pass",
-    "combinatorOr": "OR — any condition may pass",
+    "combinatorAnd": "All conditions must be met",
+    "combinatorOr": "Any one condition is enough",
     "conditionsLabel": "Conditions",
     "fieldLabel": "Field",
-    "operatorLabel": "Operator",
+    "operatorLabel": "Comparison",
     "valueLabel": "Value",
     "removeConditionButton": "Remove condition",
     "addConditionButton": "Add condition",
-    "definitionLabel": "Definition",
-    "testDialogDescription": "Run this version against sample cases before approving it (RULE-02).",
+    "definitionLabel": "Applies when",
+    "testDialogDescription": "Try this version on sample cases before it is approved.",
     "sampleCasesLabel": "Sample cases (JSON)",
     "sampleCasesHint": "A JSON array of objects, each with label, input and expectedResult.",
     "sampleCaseLabel": "Sample case",
@@ -614,8 +653,24 @@
       "title": "Access required",
       "description": "Ask an owner, admin, executive, manager or reviewer of this organization if you need access to commercial rules."
     },
-    "conditionValueError": "The value for \"{field}\" cannot be compared this way. Use a number for greater or less than.",
-    "conditionValueHint": "Numbers and true/false are recognized. Put a value in \"quotes\" to treat it as text."
+    "conditionValueError": "The value for \"{field}\" cannot be compared this way. Use a number with \"more than\", \"at least\", \"less than\" or \"at most\".",
+    "conditionValueHint": "Numbers and true/false are recognized. Put a value in \"quotes\" to treat it as text.",
+    "and": "and",
+    "or": "or",
+    "operator": {
+      "eq": "is",
+      "ne": "is not",
+      "gt": "is more than",
+      "gte": "is at least",
+      "lt": "is less than",
+      "lte": "is at most",
+      "in": "is one of",
+      "contains": "contains"
+    },
+    "matched": "a match",
+    "notMatched": "no match",
+    "endBeforeStartError": "The end date can't be before the start date.",
+    "ownEditNotice": "You edited this version, so someone else must approve it."
   },
   "reviews": {
     "eyebrow": "Reven — Reviews",
@@ -808,12 +863,12 @@
   "audit": {
     "eyebrow": "Reven — Audit",
     "title": "Audit",
-    "description": "Every material event across this organization — who did what, to what, and when.",
-    "scopedNotice": "You're seeing only events you were the actor for.",
+    "description": "What changed in your organization, who changed it and when.",
+    "scopedNotice": "You see only the changes you made yourself.",
     "timeHeader": "Time",
-    "actorHeader": "Actor",
+    "actorHeader": "Person",
     "actionHeader": "Action",
-    "objectHeader": "Object",
+    "objectHeader": "Record",
     "objectTypeLabel": "Record type",
     "objectTypePlaceholder": "e.g. Outcome",
     "objectIdLabel": "Record ID",
@@ -821,15 +876,15 @@
     "actionPlaceholder": "e.g. outcome_verified",
     "fromLabel": "From",
     "toLabel": "To",
-    "correlationLabel": "Correlation ID",
-    "anyActorOption": "Any actor",
+    "correlationLabel": "Request ID",
+    "anyActorOption": "Anyone",
     "noneOption": "— None —",
     "clearFilters": "Clear filters",
     "search": "Search",
     "loadMore": "Load more",
     "genericError": "Something went wrong. Please try again.",
     "emptyTitle": "No events found",
-    "emptyDescription": "Try widening your filters, or check back after the next material change.",
+    "emptyDescription": "Try wider filters, or check back after the next change.",
     "beforeLabel": "Before",
     "afterLabel": "After",
     "forbidden": {
@@ -837,12 +892,13 @@
       "description": "Ask an owner, admin, executive, manager or reviewer of this organization if you need access to the audit trail."
     },
     "exportButton": "Export CSV",
-    "close": "Close"
+    "close": "Close",
+    "exporting": "Preparing the file…"
   },
   "administration": {
     "eyebrow": "Reven — Administration",
     "title": "Members & invitations",
-    "description": "Invite teammates, assign roles, and suspend access — owner/admin only.",
+    "description": "Invite teammates, assign roles and manage their access.",
     "inviteButton": "Invite member",
     "membersSectionTitle": "Members",
     "invitationsSectionTitle": "Pending invitations",
@@ -859,20 +915,53 @@
     "reactivateAction": "Reactivate",
     "revokeAction": "Revoke",
     "memberUpdateErrorTitle": "Couldn't update this member",
-    "invitationErrorTitle": "Couldn't update this invitation",
-    "lastOwnerError": "An organization must always have at least one active owner.",
     "genericError": "Something went wrong. Please try again.",
     "inviteDialogTitle": "Invite a teammate",
     "inviteDialogDescription": "They'll get a link to set up their account and join this organization.",
     "emailLabel": "Email",
-    "inviteConflictError": "This person can't be invited right now — they may already have an account or a pending invitation.",
     "cancel": "Cancel",
     "sendInvite": "Send invitation",
     "inviting": "Sending…",
     "forbidden": {
       "title": "Owner or admin access required",
       "description": "Ask an owner or admin of this organization if you need access to members and invitations."
-    }
+    },
+    "memberLeft": "{name} (no longer active)",
+    "roleOf": "Role for {name}",
+    "removeAction": "Remove",
+    "invitationPending": "Waiting for a reply",
+    "invitationExpired": "Expired",
+    "invitationExpiresOn": "Expires {date}",
+    "invitationExpiredHint": "Send a new invitation to try again.",
+    "emailInvalidError": "Enter a valid email address, such as name@company.com.",
+    "suspendConfirm": {
+      "title": "Suspend {name}?",
+      "description": "They lose access to this organization right away. You can reactivate them at any time.",
+      "confirm": "Suspend member"
+    },
+    "removeConfirm": {
+      "title": "Remove {name}?",
+      "description": "They lose access right away and leave this list. Records they worked on keep their name. To bring them back, invite them again.",
+      "confirm": "Remove member"
+    },
+    "revokeConfirm": {
+      "title": "Revoke this invitation?",
+      "description": "The invitation link for {email} stops working. To invite them later, send a new invitation.",
+      "confirm": "Revoke invitation"
+    },
+    "inviteLink": {
+      "title": "Share this invitation link",
+      "description": "Email is not set up here, so nothing was sent to {email}. Send them this link privately: anyone who has it can join with this invitation.",
+      "label": "Invitation link",
+      "copy": "Copy link",
+      "copied": "Link copied.",
+      "copyFailed": "The link could not be copied. It is selected, so you can copy it yourself."
+    },
+    "restored": {
+      "title": "Member restored",
+      "description": "{email} was a member before, so they are back in this organization now with the {role} role. They can sign in with their existing account."
+    },
+    "done": "Done"
   },
   "ecosystem": {
     "eyebrow": "Ecosystem",

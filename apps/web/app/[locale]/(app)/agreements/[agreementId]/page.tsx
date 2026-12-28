@@ -6,6 +6,8 @@ import { getAgreement } from '@/src/lib/agreements/session';
 import { getPartnerships } from '@/src/lib/partnerships/session';
 import { getPartners } from '@/src/lib/partners/session';
 import { getInitiatives } from '@/src/lib/initiatives/session';
+import { getMemberDirectory } from '@/src/lib/members/session';
+import { getCurrentUser } from '@/src/lib/auth/session';
 import { AgreementWorkspace } from './AgreementWorkspace';
 
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
@@ -24,11 +26,13 @@ export default async function AgreementDetailPage({
     return <ForbiddenState title={t('title')} description={t('description')} />;
   }
 
-  const [agreement, partnerships, partners, initiatives] = await Promise.all([
+  const [agreement, partnerships, partners, initiatives, members, currentUser] = await Promise.all([
     getAgreement(tenant.id, agreementId),
     getPartnerships(tenant.id),
     getPartners(tenant.id),
     getInitiatives(tenant.id),
+    getMemberDirectory(tenant.id),
+    getCurrentUser(),
   ]);
 
   if (!agreement) {
@@ -36,7 +40,9 @@ export default async function AgreementDetailPage({
   }
 
   const partnership = partnerships.find((p) => p.id === agreement.partnershipId) ?? null;
-  const partner = partnership ? (partners.find((p) => p.id === partnership.partnerId) ?? null) : null;
+  const partner = partnership
+    ? (partners.find((p) => p.id === partnership.partnerId) ?? null)
+    : null;
 
   return (
     <AgreementWorkspace
@@ -44,7 +50,9 @@ export default async function AgreementDetailPage({
       initialAgreement={agreement}
       partnerName={partner?.displayName ?? null}
       initiatives={initiatives}
+      members={members}
       currentRole={role}
+      currentUserId={currentUser?.id ?? ''}
     />
   );
 }
