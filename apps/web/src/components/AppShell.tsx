@@ -20,6 +20,7 @@ import {
 import {
   Sidebar,
   TopNav,
+  UserText,
   Avatar,
   useToast,
   Dialog,
@@ -204,8 +205,8 @@ export function AppShell({
         <>
           <Avatar name={user.name} size="sm" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-white">
-              {pilotMode ? t('pilot.label') : user.name}
+            <p className="text-sm font-medium text-white">
+              <UserText>{pilotMode ? t('pilot.label') : user.name}</UserText>
             </p>
             <p className="truncate text-[13px] text-white/65">
               {pilotMode
@@ -306,9 +307,9 @@ export function AppShell({
                   className="text-muted-body hidden size-4 shrink-0 sm:block"
                   aria-hidden="true"
                 />
-                <span className="text-ink max-w-[38vw] truncate text-sm font-semibold sm:max-w-64">
+                <UserText className="text-ink max-w-[38vw] text-sm font-semibold sm:max-w-64">
                   {tenant.name}
-                </span>
+                </UserText>
                 <span className="text-muted-body hidden border-s border-[var(--border-default)] ps-3 text-sm md:block">
                   {currentPage}
                 </span>

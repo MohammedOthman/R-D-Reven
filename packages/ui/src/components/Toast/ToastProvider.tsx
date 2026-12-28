@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { Toast as ToastPrimitive } from 'radix-ui';
 import { CheckCircle2, AlertTriangle, XCircle, Info, X } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 
 export type ToastVariant = 'default' | 'success' | 'warning' | 'error';
 
@@ -48,7 +49,20 @@ function useSwipeDirection(): 'left' | 'right' {
   return direction;
 }
 
-export function ToastProvider({ children }: { children: ReactNode }) {
+export function ToastProvider({
+  children,
+  dismissLabel,
+  notificationLabel,
+  regionLabel,
+}: {
+  children: ReactNode;
+  dismissLabel?: string;
+  /** Said before each toast. */
+  notificationLabel?: string;
+  /** Names the toast region. Radix replaces `{hotkey}`. */
+  regionLabel?: string;
+}) {
+  const labels = useUiLabels();
   const [toasts, setToasts] = useState<ToastEntry[]>([]);
   const swipeDirection = useSwipeDirection();
 
@@ -65,7 +79,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   return (
     <ToastContext.Provider value={value}>
-      <ToastPrimitive.Provider swipeDirection={swipeDirection}>
+      <ToastPrimitive.Provider
+        label={notificationLabel ?? labels.notification}
+        swipeDirection={swipeDirection}
+      >
         {children}
         {toasts.map(({ id, title, description, variant = 'default', durationMs }) => {
           const Icon = variantIcon[variant];
@@ -96,7 +113,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 )}
               </div>
               <ToastPrimitive.Close
-                aria-label="Dismiss"
+                aria-label={dismissLabel ?? labels.dismissToast}
                 className="text-muted-tertiary hover:text-ink rounded-sm focus-visible:ring-2 focus-visible:ring-[var(--ring-accent)] focus-visible:outline-none"
               >
                 <X className="size-4" aria-hidden="true" />
@@ -104,7 +121,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </ToastPrimitive.Root>
           );
         })}
-        <ToastPrimitive.Viewport className="fixed end-0 bottom-0 z-[100] flex w-full max-w-sm flex-col gap-2 p-6 outline-none" />
+        <ToastPrimitive.Viewport
+          label={regionLabel ?? labels.notifications('{hotkey}')}
+          className="fixed end-0 bottom-0 z-[100] flex w-full max-w-sm flex-col gap-2 p-6 outline-none"
+        />
       </ToastPrimitive.Provider>
     </ToastContext.Provider>
   );

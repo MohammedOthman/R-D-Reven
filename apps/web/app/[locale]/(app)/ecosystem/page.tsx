@@ -3,10 +3,15 @@ import { EmptyState, ForbiddenState } from '@revn/ui';
 import { Network } from 'lucide-react';
 import { getCurrentTenant } from '@/src/lib/tenant/session';
 import { getEcosystemGraph } from '@/src/lib/ecosystem/session';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import { EcosystemContent } from './EcosystemContent';
 
 // PRD §2.3 "Portfolio read" shape — everyone inside the tenant except Guest.
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'nav.ecosystem');
+}
 
 export default async function EcosystemPage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;

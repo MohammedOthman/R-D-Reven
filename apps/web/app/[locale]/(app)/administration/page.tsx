@@ -2,9 +2,14 @@ import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { ForbiddenState } from '@revn/ui';
 import { getCurrentTenant } from '@/src/lib/tenant/session';
 import { getMembers, getInvitations } from '@/src/lib/members/session';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import { AdministrationContent } from './AdministrationContent';
 
 const ADMIN_ROLES = ['OWNER', 'ADMIN'];
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'nav.administration');
+}
 
 export default async function AdministrationPage({
   params,

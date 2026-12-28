@@ -10,6 +10,7 @@ export interface FormFieldProps {
   error?: string;
   required?: boolean;
   optional?: boolean;
+  optionalLabel?: string;
   className?: string;
   children: ReactNode;
 }
@@ -27,6 +28,7 @@ export function FormField({
   error,
   required,
   optional,
+  optionalLabel,
   className,
   children,
 }: FormFieldProps) {
@@ -46,7 +48,7 @@ export function FormField({
       : children;
   return (
     <div className={cn('flex flex-col gap-1.5', className)}>
-      <Label htmlFor={id} required={required} optional={optional}>
+      <Label htmlFor={id} required={required} optional={optional} optionalLabel={optionalLabel}>
         {label}
       </Label>
       {control}

@@ -1,6 +1,9 @@
+'use client';
+
 import type { ReactNode } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 
 export interface ForbiddenStateProps {
   title?: string;
@@ -15,12 +18,8 @@ export interface ForbiddenStateProps {
  * Keep `description` generic unless the caller has confirmed it's safe to
  * name the specific missing permission.
  */
-export function ForbiddenState({
-  title = "You don't have access to this",
-  description = 'Ask a workspace admin if you believe this is a mistake.',
-  action,
-  className,
-}: ForbiddenStateProps) {
+export function ForbiddenState({ title, description, action, className }: ForbiddenStateProps) {
+  const labels = useUiLabels();
   return (
     <div
       role="alert"
@@ -33,9 +32,11 @@ export function ForbiddenState({
         <ShieldAlert className="size-6" aria-hidden="true" />
       </div>
       <h3 className="font-display text-ink text-base font-bold tracking-[var(--tracking-display)]">
-        {title}
+        {title ?? labels.forbiddenTitle}
       </h3>
-      <p className="font-body text-muted-body max-w-sm text-sm">{description}</p>
+      <p className="font-body text-muted-body max-w-sm text-sm">
+        {description ?? labels.forbiddenDescription}
+      </p>
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

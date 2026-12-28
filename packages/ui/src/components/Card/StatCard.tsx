@@ -21,7 +21,7 @@ export function StatCard({ label, value, trend, icon, className }: StatCardProps
         {icon && <span className="text-accent">{icon}</span>}
       </div>
       <div className="font-display text-ink mt-2 text-3xl font-extrabold tracking-[var(--tracking-display)]">
-        {value}
+        <bdi>{value}</bdi>
       </div>
       {trend && (
         <div
@@ -37,7 +37,7 @@ export function StatCard({ label, value, trend, icon, className }: StatCardProps
           ) : (
             <ArrowDown className="size-3.5" aria-hidden="true" />
           )}
-          {trend.label}
+          <bdi>{trend.label}</bdi>
         </div>
       )}
     </Card>

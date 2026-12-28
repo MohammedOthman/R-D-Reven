@@ -18,11 +18,11 @@ function SwitcherLink({ className, query = '' }: { className?: string; query?: s
     <Link
       href={query ? `${pathname}?${query}` : pathname}
       locale={otherLocale}
-      aria-label={t('language')}
+      aria-label={`${t('language')}: ${localeLabel[otherLocale]}`}
       className={cn('inline-flex items-center gap-1.5 text-sm', className)}
     >
       <Globe className="size-4" aria-hidden="true" />
-      {localeLabel[otherLocale]}
+      <span lang={otherLocale}>{localeLabel[otherLocale]}</span>
     </Link>
   );
 }

@@ -10,6 +10,7 @@ import {
   companyMonogram,
   groupTone,
 } from '@/src/components/ecosystem/ecosystem-visuals';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import '../../ecosystem.css';
 
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
@@ -37,6 +38,10 @@ function Chips({ values }: { values: string[] }) {
       ))}
     </div>
   );
+}
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'ecosystem.account.eyebrow');
 }
 
 export default async function EcosystemAccountPage({

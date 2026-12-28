@@ -24,7 +24,7 @@ export function Avatar({ name, size = 'md', className }: AvatarProps) {
       )}
       aria-hidden="true"
     >
-      {initialsFrom(name)}
+      <bdi>{initialsFrom(name)}</bdi>
     </div>
   );
 }
