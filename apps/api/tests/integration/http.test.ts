@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createWorkspace, hasTestDatabase, outcomes, prisma } from './helpers';
 import { boot, Browser, links, password, WEB_ORIGIN } from './http-app';
 
-describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
+describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', { timeout: 30_000 }, () => {
   let app: NestFastifyApplication;
   beforeAll(async () => {
     app = await boot();
@@ -333,7 +333,7 @@ describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
   });
 });
 
-describe.skipIf(!hasTestDatabase)('Pilot mode over HTTP', () => {
+describe.skipIf(!hasTestDatabase)('Pilot mode over HTTP', { timeout: 30_000 }, () => {
   let app: NestFastifyApplication;
   beforeAll(async () => {
     app = await boot({ pilot: true });

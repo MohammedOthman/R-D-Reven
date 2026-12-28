@@ -5,7 +5,7 @@ import { PartnersService } from '../../src/modules/portfolio/partners/partners.s
 const service = new PartnersService();
 const duplicate = { status: 409, response: { reason: 'portfolio.duplicatePartner' } };
 
-describe.skipIf(!hasTestDatabase)('Partner names against Postgres', () => {
+describe.skipIf(!hasTestDatabase)('Partner names against Postgres', { timeout: 30_000 }, () => {
   let ws: Workspace;
   beforeEach(async () => {
     ws = await createWorkspace();

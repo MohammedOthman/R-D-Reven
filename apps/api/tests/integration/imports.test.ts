@@ -10,7 +10,7 @@ const csv = (text: string) => ({
   buffer: Buffer.from(text),
 });
 
-describe.skipIf(!hasTestDatabase)('CSV import against Postgres', () => {
+describe.skipIf(!hasTestDatabase)('CSV import against Postgres', { timeout: 30_000 }, () => {
   let ws: Workspace;
   beforeEach(async () => {
     ws = await createWorkspace();

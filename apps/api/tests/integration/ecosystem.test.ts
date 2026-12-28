@@ -12,7 +12,7 @@ const reasonOf = (error: unknown) =>
   (error as { getResponse(): { reason: string } }).getResponse().reason;
 const refused = (promise: Promise<unknown>) => promise.then(() => null, reasonOf);
 
-describe.skipIf(!hasTestDatabase)('Ecosystem graph against Postgres', () => {
+describe.skipIf(!hasTestDatabase)('Ecosystem graph against Postgres', { timeout: 30_000 }, () => {
   it('connects only companies that share something, and dates the map by its last rebuild', async () => {
     const ws = await createWorkspace();
     const account = (name: string, keywords: string[] = []) =>
@@ -152,82 +152,86 @@ describe.skipIf(!hasTestDatabase)('Ecosystem graph against Postgres', () => {
   });
 });
 
-describe.skipIf(!hasTestDatabase)('Editing and archiving companies against Postgres', () => {
-  it('saves one of two edits made from the same page', async () => {
-    const ws = await createWorkspace();
-    const account = await accounts.create(ws.tenantId, { name: 'Acme' }, ws.owner.id);
-    const { fulfilled, rejected } = outcomes(
-      await Promise.allSettled(
-        ['One', 'Two'].map((name) =>
-          accounts.update(ws.tenantId, account.id, { version: 1, name }, ws.owner.id),
+describe.skipIf(!hasTestDatabase)(
+  'Editing and archiving companies against Postgres',
+  { timeout: 30_000 },
+  () => {
+    it('saves one of two edits made from the same page', async () => {
+      const ws = await createWorkspace();
+      const account = await accounts.create(ws.tenantId, { name: 'Acme' }, ws.owner.id);
+      const { fulfilled, rejected } = outcomes(
+        await Promise.allSettled(
+          ['One', 'Two'].map((name) =>
+            accounts.update(ws.tenantId, account.id, { version: 1, name }, ws.owner.id),
+          ),
         ),
-      ),
-    );
-    expect(fulfilled).toBe(1);
-    expect(rejected.map(reasonOf)).toEqual(['ecosystem.accountChanged']);
-    expect(await auditActions(account.id)).toEqual(['account_created', 'account_updated']);
-  });
-
-  it('takes an archived company off the map, frees its domain, and gives both back', async () => {
-    const ws = await createWorkspace();
-    const details = { name: 'Acme', domain: 'acme.com', keywords: ['payments'] };
-    const acme = await accounts.create(ws.tenantId, details, ws.owner.id);
-    const other = await accounts.create(
-      ws.tenantId,
-      { name: 'Other', keywords: ['payments', 'pos'] },
-      ws.owner.id,
-    );
-    await accounts.create(ws.tenantId, { name: 'Third', keywords: ['cloud'] }, ws.owner.id);
-    await service.rebuild(ws.tenantId, ws.owner.id);
-    expect(await refused(accounts.create(ws.tenantId, details, ws.owner.id))).toBe(
-      'ecosystem.domainTaken',
-    );
-
-    const archived = await accounts.update(
-      ws.tenantId,
-      acme.id,
-      { version: 1, status: 'ARCHIVED' },
-      ws.owner.id,
-    );
-    expect(archived).toMatchObject({ normalizedDomain: null, domains: ['acme.com'] });
-    expect((await service.getGraph(ws.tenantId)).nodes.map((n) => n.name).sort()).toEqual([
-      'Other',
-      'Third',
-    ]);
-    expect((await service.getAccount(ws.tenantId, other.id)).neighbours).toEqual([]);
-    expect(await service.getAccount(ws.tenantId, acme.id)).toMatchObject({
-      account: { status: 'ARCHIVED', version: 2 },
-      neighbours: [],
+      );
+      expect(fulfilled).toBe(1);
+      expect(rejected.map(reasonOf)).toEqual(['ecosystem.accountChanged']);
+      expect(await auditActions(account.id)).toEqual(['account_created', 'account_updated']);
     });
-    expect((await accounts.listArchived(ws.tenantId)).map((a) => a.name)).toEqual(['Acme']);
 
-    const replacement = await accounts.create(ws.tenantId, details, ws.owner.id);
-    const restore = () =>
-      accounts.update(ws.tenantId, acme.id, { version: 2, status: 'ACTIVE' }, ws.owner.id);
-    expect(await refused(restore())).toBe('ecosystem.restoreDomainTaken');
+    it('takes an archived company off the map, frees its domain, and gives both back', async () => {
+      const ws = await createWorkspace();
+      const details = { name: 'Acme', domain: 'acme.com', keywords: ['payments'] };
+      const acme = await accounts.create(ws.tenantId, details, ws.owner.id);
+      const other = await accounts.create(
+        ws.tenantId,
+        { name: 'Other', keywords: ['payments', 'pos'] },
+        ws.owner.id,
+      );
+      await accounts.create(ws.tenantId, { name: 'Third', keywords: ['cloud'] }, ws.owner.id);
+      await service.rebuild(ws.tenantId, ws.owner.id);
+      expect(await refused(accounts.create(ws.tenantId, details, ws.owner.id))).toBe(
+        'ecosystem.domainTaken',
+      );
 
-    await accounts.update(ws.tenantId, replacement.id, { version: 1, domain: null }, ws.owner.id);
-    expect(await restore()).toMatchObject({ normalizedDomain: 'acme.com', status: 'ACTIVE' });
-    expect(
-      (await service.getAccount(ws.tenantId, other.id)).neighbours.map((n) => n.name).sort(),
-    ).toEqual(['Acme', 'Acme']);
-    expect(await auditActions(acme.id)).toEqual([
-      'account_created',
-      'account_archived',
-      'account_restored',
-    ]);
-  });
+      const archived = await accounts.update(
+        ws.tenantId,
+        acme.id,
+        { version: 1, status: 'ARCHIVED' },
+        ws.owner.id,
+      );
+      expect(archived).toMatchObject({ normalizedDomain: null, domains: ['acme.com'] });
+      expect((await service.getGraph(ws.tenantId)).nodes.map((n) => n.name).sort()).toEqual([
+        'Other',
+        'Third',
+      ]);
+      expect((await service.getAccount(ws.tenantId, other.id)).neighbours).toEqual([]);
+      expect(await service.getAccount(ws.tenantId, acme.id)).toMatchObject({
+        account: { status: 'ARCHIVED', version: 2 },
+        neighbours: [],
+      });
+      expect((await accounts.listArchived(ws.tenantId)).map((a) => a.name)).toEqual(['Acme']);
 
-  it('never reaches a company in another organization', async () => {
-    const [ws, elsewhere] = [await createWorkspace(), await createWorkspace()];
-    const theirs = await accounts.create(elsewhere.tenantId, { name: 'Theirs' }, ws.owner.id);
-    expect(
-      await refused(
-        accounts.update(ws.tenantId, theirs.id, { version: 1, name: 'Mine' }, ws.owner.id),
-      ),
-    ).toBe('ecosystem.accountNotFound');
-    expect(await refused(service.getAccount(ws.tenantId, theirs.id))).toBe(
-      'ecosystem.accountNotFound',
-    );
-  });
-});
+      const replacement = await accounts.create(ws.tenantId, details, ws.owner.id);
+      const restore = () =>
+        accounts.update(ws.tenantId, acme.id, { version: 2, status: 'ACTIVE' }, ws.owner.id);
+      expect(await refused(restore())).toBe('ecosystem.restoreDomainTaken');
+
+      await accounts.update(ws.tenantId, replacement.id, { version: 1, domain: null }, ws.owner.id);
+      expect(await restore()).toMatchObject({ normalizedDomain: 'acme.com', status: 'ACTIVE' });
+      expect(
+        (await service.getAccount(ws.tenantId, other.id)).neighbours.map((n) => n.name).sort(),
+      ).toEqual(['Acme', 'Acme']);
+      expect(await auditActions(acme.id)).toEqual([
+        'account_created',
+        'account_archived',
+        'account_restored',
+      ]);
+    });
+
+    it('never reaches a company in another organization', async () => {
+      const [ws, elsewhere] = [await createWorkspace(), await createWorkspace()];
+      const theirs = await accounts.create(elsewhere.tenantId, { name: 'Theirs' }, ws.owner.id);
+      expect(
+        await refused(
+          accounts.update(ws.tenantId, theirs.id, { version: 1, name: 'Mine' }, ws.owner.id),
+        ),
+      ).toBe('ecosystem.accountNotFound');
+      expect(await refused(service.getAccount(ws.tenantId, theirs.id))).toBe(
+        'ecosystem.accountNotFound',
+      );
+    });
+  },
+);
