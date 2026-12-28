@@ -15,6 +15,7 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { AuthService } from './auth.service';
+import { AuthLimits } from './auth-limits.service';
 import { PilotService, PILOT_PERSONAS, type PilotRole } from './pilot.service';
 import { PilotSessionDto } from './dto/pilot-session.dto';
 import { Public } from './decorators/public.decorator';
@@ -27,6 +28,8 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { AcceptInvitationDto } from '../invitations/dto/accept-invitation.dto';
 import { setAuthCookies, clearAuthCookies, type CookieOptions } from './auth.cookies';
 import { REFRESH_TOKEN_COOKIE } from './auth.constants';
+import { clientAddress } from '../../../common/client-address';
+import { withReason } from '../../../common/reason';
 import type { JwtPayload } from './jwt-payload.type';
 import type { Env } from '../../../common/config/env.validation';
 
@@ -34,11 +37,18 @@ function toPublicUser(user: { id: string; email: string; name: string }) {
   return { id: user.id, email: user.email, name: user.name };
 }
 
+const addressOf = (request: FastifyRequest) =>
+  clientAddress(request.headers['x-forwarded-for'], request.socket.remoteAddress);
+
+const sessionEnded = () =>
+  new UnauthorizedException(withReason('identity.sessionEnded', 'Session expired or invalid.'));
+
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
+    private readonly limits: AuthLimits,
     private readonly usersService: UsersService,
     private readonly configService: ConfigService<Env, true>,
     private readonly pilotService: PilotService,
@@ -56,7 +66,7 @@ export class AuthController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
     if (!this.configService.get('PILOT_AUTO_LOGIN', { infer: true })) {
-      throw new NotFoundException();
+      throw new NotFoundException(withReason('identity.pilotOff', 'Pilot mode is off.'));
     }
     const savedRole = request.cookies.pilot_role;
     const role =
@@ -85,7 +95,12 @@ export class AuthController {
   @Post('sign-up')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create an account and start a session.' })
-  async signUp(@Body() dto: SignUpDto, @Res({ passthrough: true }) reply: FastifyReply) {
+  async signUp(
+    @Body() dto: SignUpDto,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    this.limits.signUp(addressOf(request));
     const { user, tokens } = await this.authService.signUp(dto.email, dto.password, dto.name);
     setAuthCookies(reply, tokens, this.cookieOptions());
     return { user: toPublicUser(user) };
@@ -95,8 +110,14 @@ export class AuthController {
   @Post('sign-in')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Authenticate and start a session.' })
-  async signIn(@Body() dto: SignInDto, @Res({ passthrough: true }) reply: FastifyReply) {
-    const { user, tokens } = await this.authService.signIn(dto.email, dto.password);
+  async signIn(
+    @Body() dto: SignInDto,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const { user, tokens } = await this.limits.signIn(dto.email, addressOf(request), () =>
+      this.authService.signIn(dto.email, dto.password),
+    );
     setAuthCookies(reply, tokens, this.cookieOptions());
     return { user: toPublicUser(user) };
   }
@@ -108,7 +129,7 @@ export class AuthController {
   async refresh(@Req() request: FastifyRequest, @Res({ passthrough: true }) reply: FastifyReply) {
     const rawRefreshToken = request.cookies[REFRESH_TOKEN_COOKIE];
     if (!rawRefreshToken) {
-      throw new UnauthorizedException('Session expired or invalid.');
+      throw sessionEnded();
     }
     const { user, tokens } = await this.authService.refresh(rawRefreshToken);
     setAuthCookies(reply, tokens, this.cookieOptions());
@@ -132,6 +153,7 @@ export class AuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Email a password-reset link, if the address is registered.' })
   async requestPasswordReset(@Body() dto: RequestPasswordResetDto) {
+    if (!this.limits.mayRequestReset(dto.email)) return;
     const webOrigin = this.configService.get('WEB_ORIGIN', { infer: true });
     await this.authService.requestPasswordReset(dto.email, `${webOrigin}/reset-password`);
   }
@@ -157,8 +179,10 @@ export class AuthController {
   @ApiOperation({ summary: 'Create an account from an invitation and start a session.' })
   async acceptInvite(
     @Body() dto: AcceptInvitationDto,
+    @Req() request: FastifyRequest,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
+    this.limits.acceptInvitation(addressOf(request));
     const { user, tokens } = await this.authService.acceptInvitation(
       dto.token,
       dto.name,
@@ -173,7 +197,7 @@ export class AuthController {
   async me(@CurrentUser() claims: JwtPayload) {
     const user = await this.usersService.findById(claims.sub);
     if (!user || user.status !== 'ACTIVE') {
-      throw new UnauthorizedException('Session expired or invalid.');
+      throw sessionEnded();
     }
     return { user: toPublicUser(user) };
   }

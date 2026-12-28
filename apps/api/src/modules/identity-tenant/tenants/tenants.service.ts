@@ -1,6 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { prisma, type Tenant, type Membership, type MembershipRole } from '@revn/db';
+import { prisma, type Tenant, type Membership, type MembershipRole, type Prisma } from '@revn/db';
 import { slugify } from './slugify';
+import { withReason } from '../../../common/reason';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 
 export interface TenantWithRole {
@@ -33,20 +34,27 @@ export class TenantsService {
 
   /** The signing-up-first-user-creates-the-org path — no invitations exist yet, so a user with an active membership can't create a second tenant this way. */
   async create(name: string, ownerUserId: string): Promise<TenantWithRole> {
-    const existing = await this.findForUser(ownerUserId);
-    if (existing) {
-      throw new ConflictException('You already belong to an organization.');
-    }
-
-    const slug = await this.uniqueSlug(name);
-    const tenant = await prisma.tenant.create({
-      data: {
-        name,
-        slug,
-        memberships: {
-          create: { userId: ownerUserId, role: 'OWNER', status: 'ACTIVE' },
+    const tenant = await prisma.$transaction(async (tx) => {
+      // A double click sends two of these. The second waits here, then finds
+      // the first one's membership.
+      await tx.$queryRaw`SELECT 1 FROM "users" WHERE "id" = ${ownerUserId} FOR UPDATE`;
+      const existing = await tx.membership.findFirst({
+        where: { userId: ownerUserId, status: 'ACTIVE' },
+      });
+      if (existing) {
+        throw new ConflictException(
+          withReason('identity.alreadyInOrganization', 'You already belong to an organization.'),
+        );
+      }
+      return tx.tenant.create({
+        data: {
+          name,
+          slug: await this.uniqueSlug(tx, name),
+          memberships: {
+            create: { userId: ownerUserId, role: 'OWNER', status: 'ACTIVE' },
+          },
         },
-      },
+      });
     });
 
     await recordAuditEvent(tenant.id, {
@@ -68,15 +76,21 @@ export class TenantsService {
     return prisma.tenant.update({ where: { id: tenantId }, data });
   }
 
-  private async uniqueSlug(name: string): Promise<string> {
+  /**
+   * Slugs are handed out one at a time until the creating transaction ends.
+   * Every Arabic name starts from the same "organization", so without the lock
+   * two organizations created together would pick the same number.
+   */
+  private async uniqueSlug(tx: Prisma.TransactionClient, name: string): Promise<string> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('tenant-slug'))`;
     const base = slugify(name);
+    const similar = await tx.tenant.findMany({
+      where: { slug: { startsWith: base } },
+      select: { slug: true },
+    });
+    const taken = new Set(similar.map((tenant) => tenant.slug));
     let candidate = base;
-    let suffix = 1;
-    while (true) {
-      const taken = await prisma.tenant.findUnique({ where: { slug: candidate } });
-      if (!taken) return candidate;
-      suffix += 1;
-      candidate = `${base}-${suffix}`;
-    }
+    for (let suffix = 2; taken.has(candidate); suffix += 1) candidate = `${base}-${suffix}`;
+    return candidate;
   }
 }

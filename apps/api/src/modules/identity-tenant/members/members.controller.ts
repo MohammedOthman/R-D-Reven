@@ -50,7 +50,7 @@ export class MembersController {
   @RequireRole(...DIRECTORY_READ_ROLES)
   @ApiOperation({
     summary:
-      'List active members as id/name/email/role — for eligible assignee pickers, not member management.',
+      'Everyone who is or was a member, with their status: names for past records, active members for pickers.',
   })
   async directory(@Param('tenantId') tenantId: string) {
     const members = await this.membersService.directory(tenantId);

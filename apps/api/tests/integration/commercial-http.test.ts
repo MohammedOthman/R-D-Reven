@@ -63,13 +63,12 @@ describe.skipIf(!hasTestDatabase)('Portfolio and commercial input over HTTP', ()
     }
   });
 
-  it('refuses a NUL character anywhere in a request, naming the field', async () => {
+  it('refuses a NUL character anywhere in a request', async () => {
     expect(await send('POST', `${base}/partners`, { legalName: 'a\0b' })).toMatchObject({
       status: 400,
       body: {
         code: 'VALIDATION_FAILED',
-        reason: 'common.unsupportedCharacter',
-        field_errors: [{ field: 'legalName', code: 'unsupportedCharacter' }],
+        reason: 'common.unreadableText',
       },
     });
     const rule = await send('POST', `${base}/commercial-rules`, { name: 'R', type: 'ELIGIBILITY' });

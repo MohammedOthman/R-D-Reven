@@ -1,8 +1,10 @@
 import { IsEmail, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { Trim } from '../../../../common/trim';
 
 export class SignUpDto {
   @ApiProperty()
+  @Trim()
   @IsEmail()
   email!: string;
 
@@ -13,6 +15,7 @@ export class SignUpDto {
   password!: string;
 
   @ApiProperty()
+  @Trim()
   @IsString()
   @MinLength(1)
   @MaxLength(200)
