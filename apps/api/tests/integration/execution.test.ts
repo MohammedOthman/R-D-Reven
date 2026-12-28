@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConflictException, UnprocessableEntityException } from '@nestjs/common';
 import {
   auditActions,
@@ -8,6 +8,7 @@ import {
   prisma,
   type Workspace,
 } from './helpers';
+import { raceBehindLock } from './race';
 import { ActionsService } from '../../src/modules/execution/actions/actions.service';
 import { DecisionsService } from '../../src/modules/execution/decisions/decisions.service';
 import { InitiativesService } from '../../src/modules/execution/initiatives/initiatives.service';
@@ -15,6 +16,7 @@ import { MilestonesService } from '../../src/modules/execution/milestones/milest
 import { ReviewsService } from '../../src/modules/execution/reviews/reviews.service';
 import { ContributionsService } from '../../src/modules/evidence-outcomes/contributions/contributions.service';
 import { EvidenceService } from '../../src/modules/evidence-outcomes/evidence/evidence.service';
+import { startOfToday } from '../../src/common/calendar-day';
 import { PartnershipsService } from '../../src/modules/portfolio/partnerships/partnerships.service';
 import { DashboardService } from '../../src/modules/intelligence/dashboard/dashboard.service';
 
@@ -26,6 +28,9 @@ const reviews = new ReviewsService();
 const contributions = new ContributionsService();
 const evidence = new EvidenceService();
 const partnerships = new PartnershipsService();
+
+// Several tests wait on locks, which takes longer on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 describe.skipIf(!hasTestDatabase)('Execution and evidence against Postgres', () => {
   let ws: Workspace;
@@ -216,9 +221,20 @@ describe.skipIf(!hasTestDatabase)('Execution and evidence against Postgres', () 
     }
   });
 
-  it('keeps the original completion time and result when a finished initiative is edited', async () => {
+  it('closes a finished initiative, except for the actions left open', async () => {
     const initiative = await newInitiative();
     const active = await activate(initiative.id);
+    const milestone = await milestones.create(
+      ws.tenantId,
+      initiative.id,
+      { title: 'm', targetDate: '2027-01-01' },
+      ws.manager.id,
+    );
+    const open = await actions.create(
+      ws.tenantId,
+      { initiativeId: initiative.id, title: 'a', assigneeUserId: ws.manager.id },
+      ws.manager.id,
+    );
     const done = await initiatives.update(
       ws.tenantId,
       initiative.id,
@@ -230,14 +246,272 @@ describe.skipIf(!hasTestDatabase)('Execution and evidence against Postgres', () 
       },
       ws.manager.id,
     );
-    const edited = await initiatives.update(
+    const { tenantId } = ws;
+    const by = ws.manager.id;
+    const refused: Record<string, () => Promise<unknown>> = {
+      'field edit': () =>
+        initiatives.update(
+          tenantId,
+          initiative.id,
+          { version: done.version, health: 'HEALTHY' },
+          by,
+        ),
+      'new milestone': () =>
+        milestones.create(tenantId, initiative.id, { title: 'm', targetDate: '2027-01-01' }, by),
+      'milestone completion': () =>
+        milestones.update(
+          tenantId,
+          initiative.id,
+          milestone.id,
+          { version: 1, completed: true },
+          by,
+        ),
+      'new action': () =>
+        actions.create(
+          tenantId,
+          { initiativeId: initiative.id, title: 'a', assigneeUserId: by },
+          by,
+        ),
+    };
+    for (const [name, attempt] of Object.entries(refused)) {
+      await expect(attempt(), name).rejects.toMatchObject({
+        status: 422,
+        response: { reason: 'execution.initiativeClosed' },
+      });
+    }
+    expect(await prisma.initiative.findUniqueOrThrow({ where: { id: initiative.id } })).toEqual(
+      done,
+    );
+    expect(
+      await actions.update(tenantId, open.id, { version: 1, status: 'IN_PROGRESS' }, by),
+    ).toMatchObject({ status: 'IN_PROGRESS' });
+  });
+
+  // Each write starts while the parent is open and waits; the parent is closed
+  // before it gets its turn.
+  it('refuses work that was waiting while its initiative was closed', async () => {
+    const attempts: Record<string, (initiativeId: string) => Promise<unknown>> = {
+      milestone: (id) =>
+        milestones.create(ws.tenantId, id, { title: 'm', targetDate: '2027-01-01' }, ws.manager.id),
+      action: (initiativeId) =>
+        actions.create(
+          ws.tenantId,
+          { initiativeId, title: 'a', assigneeUserId: ws.manager.id },
+          ws.manager.id,
+        ),
+    };
+    for (const [name, attempt] of Object.entries(attempts)) {
+      const { id } = await newInitiative();
+      const result = await raceBehindLock(
+        (tx) => tx.$queryRaw`SELECT 1 FROM "initiatives" WHERE "id" = ${id} FOR UPDATE`,
+        (tx) => tx.initiative.update({ where: { id }, data: { stage: 'CANCELLED' } }),
+        () => attempt(id),
+      );
+      expect(result, name).toMatchObject({
+        status: 'rejected',
+        reason: { response: { reason: 'execution.initiativeClosed' } },
+      });
+    }
+  });
+
+  const reviewInProgress = async () => {
+    const { id } = await newReview();
+    return prisma.review.update({ where: { id }, data: { stage: 'IN_PROGRESS' } });
+  };
+  const complete = (id: string, nextReviewAt = '2999-01-01') =>
+    reviews.update(ws.tenantId, id, { version: 1, stage: 'COMPLETED', nextReviewAt }, ws.owner.id);
+  const decide = (reviewId: string, extra = {}) =>
+    decisions.createForReview(
       ws.tenantId,
-      initiative.id,
-      { version: done.version, health: 'HEALTHY' },
+      reviewId,
+      { rationale: 'r', effectiveDate: '2027-01-01', requiresApproval: true, ...extra },
       ws.manager.id,
     );
-    expect(edited.completedAt).toEqual(done.completedAt);
-    expect(edited.completionDisposition).toBe('ACHIEVED');
+  const followUp = (reviewId: string) =>
+    actions.create(
+      ws.tenantId,
+      { reviewId, title: 'a', assigneeUserId: ws.manager.id },
+      ws.manager.id,
+    );
+
+  it('closes a completed review to edits, decisions and actions', async () => {
+    const review = await reviewInProgress();
+    const done = await complete(review.id);
+    const attempts: Record<string, () => Promise<unknown>> = {
+      edit: () =>
+        reviews.update(
+          ws.tenantId,
+          review.id,
+          { version: done.version, notes: 'x' },
+          ws.manager.id,
+        ),
+      decision: () => decide(review.id),
+      action: () => followUp(review.id),
+    };
+    for (const [name, attempt] of Object.entries(attempts)) {
+      await expect(attempt(), name).rejects.toMatchObject({
+        status: 422,
+        response: { reason: 'execution.reviewClosed' },
+      });
+    }
+    expect(await prisma.review.findUniqueOrThrow({ where: { id: review.id } })).toEqual(done);
+  });
+
+  it('refuses decisions and actions that were waiting while their review was completed', async () => {
+    for (const attempt of [decide, followUp]) {
+      const { id } = await reviewInProgress();
+      const result = await raceBehindLock(
+        (tx) => tx.$queryRaw`SELECT 1 FROM "reviews" WHERE "id" = ${id} FOR UPDATE`,
+        (tx) => tx.review.update({ where: { id }, data: { stage: 'COMPLETED' } }),
+        () => attempt(id) as Promise<unknown>,
+      );
+      expect(result).toMatchObject({
+        status: 'rejected',
+        reason: { response: { reason: 'execution.reviewClosed' } },
+      });
+    }
+  });
+
+  it('counts a decision recorded while completion was waiting, and undoes the completion', async () => {
+    const review = await reviewInProgress();
+    const result = await raceBehindLock(
+      (tx) => tx.$queryRaw`SELECT 1 FROM "reviews" WHERE "id" = ${review.id} FOR UPDATE`,
+      (tx) =>
+        tx.decision.create({
+          data: {
+            ...ws.by,
+            tenantId: ws.tenantId,
+            partnershipId: ws.partnership.id,
+            reviewId: review.id,
+            rationale: 'r',
+            deciderId: ws.owner.id,
+            effectiveDate: new Date('2027-01-01'),
+            status: 'PENDING_APPROVAL',
+          },
+        }),
+      () => complete(review.id),
+    );
+    expect(result).toMatchObject({
+      status: 'rejected',
+      reason: {
+        response: {
+          reason: 'execution.reviewHasOpenItems',
+          params: { pendingDecisions: 1, openActions: 0 },
+        },
+      },
+    });
+    expect(await prisma.review.findUniqueOrThrow({ where: { id: review.id } })).toEqual(review);
+  });
+
+  it('wants the next review after today, by the organization’s calendar', async () => {
+    const review = await reviewInProgress();
+    // UTC+14: the calendar there is a day ahead of UTC for most of the day.
+    const timezone = 'Pacific/Kiritimati';
+    await prisma.tenant.update({ where: { id: ws.tenantId }, data: { timezone } });
+    const today = startOfToday(new Date(), timezone);
+    const day = (offset: number) =>
+      new Date(today.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+    for (const date of [day(-1), day(0), `${day(0)}T10:00:00Z`]) {
+      await expect(complete(review.id, date), date).rejects.toMatchObject({
+        response: { reason: 'execution.nextReviewNotAhead' },
+      });
+    }
+    await complete(review.id, day(1));
+    expect(
+      (await prisma.partnership.findUniqueOrThrow({ where: { id: ws.partnership.id } }))
+        .nextReviewAt,
+    ).toEqual(new Date(day(1)));
+  });
+
+  it('bars anyone who edited a decision from approving it', async () => {
+    const decision = await pendingDecision();
+    expect(decision.contentEditorIds).toEqual([ws.manager.id]);
+    const edited = await decisions.update(
+      ws.tenantId,
+      decision.id,
+      { version: 1, rationale: 'Owner-written' },
+      ws.owner.id,
+    );
+    expect(edited.contentEditorIds).toEqual([ws.manager.id, ws.owner.id]);
+    const approve = (by: string) =>
+      decisions.update(ws.tenantId, decision.id, { version: 2, status: 'APPROVED' }, by);
+    await expect(approve(ws.owner.id)).rejects.toMatchObject({
+      status: 403,
+      response: { reason: 'execution.ownDecision' },
+    });
+    const empty = { version: 2, approvalNote: 'x' };
+    await expect(
+      decisions.update(ws.tenantId, decision.id, empty, ws.executive.id),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      decisions.update(ws.tenantId, decision.id, empty, ws.owner.id),
+    ).rejects.toMatchObject({ response: { reason: 'execution.nothingToChange' } });
+    expect(await approve(ws.executive.id)).toMatchObject({ approvedById: ws.executive.id });
+  });
+
+  it('refuses a decision about an initiative from another partnership', async () => {
+    const partner = await prisma.partner.create({
+      data: { ...ws.by, tenantId: ws.tenantId, legalName: 'P2', displayName: 'P2' },
+    });
+    const other = await prisma.partnership.create({
+      data: { ...ws.by, tenantId: ws.tenantId, partnerId: partner.id },
+    });
+    const initiative = await newInitiative({ partnershipId: other.id });
+    await expect(
+      decide((await newReview()).id, { initiativeId: initiative.id }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { reason: 'execution.initiativeOtherPartnership' },
+    });
+  });
+
+  it('numbers milestones created together one after another, and reads ties oldest first', async () => {
+    const initiative = await newInitiative();
+    const add = (title: string, order?: number) =>
+      milestones.create(
+        ws.tenantId,
+        initiative.id,
+        { title, targetDate: '2027-01-01', order },
+        ws.manager.id,
+      );
+    await Promise.all(['a', 'b', 'c', 'd'].map((title) => add(title)));
+    const read = async () => (await initiatives.get(ws.tenantId, initiative.id)).milestones;
+    expect((await read()).map((m) => m.order)).toEqual([0, 1, 2, 3]);
+    await add('tie 1', 1);
+    await add('tie 2', 1);
+    expect((await read()).filter((m) => m.order === 1).map((m) => m.title)).toEqual([
+      expect.stringMatching(/^[a-d]$/),
+      'tie 1',
+      'tie 2',
+    ]);
+  });
+
+  it('clears dates with null', async () => {
+    const initiative = await newInitiative({ startDate: '2027-01-01', targetDate: '2027-03-01' });
+    expect(
+      await initiatives.update(
+        ws.tenantId,
+        initiative.id,
+        { version: 1, startDate: null, targetDate: null },
+        ws.manager.id,
+      ),
+    ).toMatchObject({ startDate: null, targetDate: null });
+    const action = await actions.create(
+      ws.tenantId,
+      {
+        initiativeId: initiative.id,
+        title: 'a',
+        assigneeUserId: ws.manager.id,
+        dueDate: '2027-01-01',
+      },
+      ws.manager.id,
+    );
+    expect(
+      await actions.update(ws.tenantId, action.id, { version: 1, dueDate: null }, ws.manager.id),
+    ).toMatchObject({ dueDate: null });
+    await expect(
+      newInitiative({ startDate: '2027-03-02', targetDate: '2027-03-01' }),
+    ).rejects.toMatchObject({ response: { reason: 'execution.startAfterTarget' } });
   });
 
   it('stores one file when several uploads race for one evidence record', async () => {
@@ -317,11 +591,22 @@ describe.skipIf(!hasTestDatabase)('Execution and evidence against Postgres', () 
       },
     });
 
-    const dashboard = await new DashboardService().get(tenantId);
+    const dashboard = await new DashboardService().get(tenantId, 'OWNER');
     expect(dashboard.kpis.reviewsDue).toBe(0);
     expect(dashboard.reviewsDue).toEqual([]);
     expect(dashboard.exceptions.blockedActions).toEqual([]);
     expect(dashboard.initiativesNeedingAttention.map((i) => i.objective)).toContain('late');
+    // Only what the page shows: no success measure, no blocker reason.
+    expect(Object.keys(dashboard.initiativesNeedingAttention[0]!).sort()).toEqual([
+      'id',
+      'objective',
+      'stage',
+    ]);
+
+    const forReviewer = await new DashboardService().get(tenantId, 'REVIEWER');
+    expect(forReviewer.kpis.openInitiatives).toBeNull();
+    expect(forReviewer.initiativesNeedingAttention).toEqual([]);
+    expect(forReviewer.exceptions).toMatchObject({ blockedInitiatives: [], blockedActions: [] });
   });
 });
 

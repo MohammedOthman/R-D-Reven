@@ -5,7 +5,10 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma, prisma, type Action, type ActionStatus } from '@revn/db';
+import { toDate } from '../../../common/calendar-day';
+import { withReason } from '../../../common/reason';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
+import { lockOpenInitiative, lockOpenReview } from '../parents';
 
 export interface CreateActionInput {
   initiativeId?: string;
@@ -17,16 +20,17 @@ export interface CreateActionInput {
   dueDate?: string;
 }
 
+/** On the clearable fields null removes the value and undefined leaves it alone. */
 export interface UpdateActionInput {
   version: number;
   status?: ActionStatus;
   blockerReason?: string;
-  completionNote?: string;
+  completionNote?: string | null;
   title?: string;
-  milestoneId?: string;
-  assigneeUserId?: string;
-  assigneeExternalName?: string;
-  dueDate?: string;
+  milestoneId?: string | null;
+  assigneeUserId?: string | null;
+  assigneeExternalName?: string | null;
+  dueDate?: string | null;
 }
 
 /**
@@ -42,43 +46,29 @@ const VALID_TRANSITIONS: Record<ActionStatus, ActionStatus[]> = {
   CANCELLED: [],
 };
 
+const assigneeRequired = () =>
+  new UnprocessableEntityException(
+    withReason(
+      'execution.assigneeRequired',
+      'An action needs an assignee: a member of this organization or a named counterpart.',
+    ),
+  );
+
 @Injectable()
 export class ActionsService {
-  private async assertParentsExist(
-    tenantId: string,
-    initiativeId?: string,
-    reviewId?: string,
-  ): Promise<void> {
-    if (initiativeId) {
-      const initiative = await prisma.initiative.findFirst({
-        where: { id: initiativeId, tenantId },
-        select: { id: true },
-      });
-      if (!initiative) {
-        throw new NotFoundException('Initiative not found.');
-      }
-    }
-    if (reviewId) {
-      const review = await prisma.review.findFirst({
-        where: { id: reviewId, tenantId },
-        select: { id: true },
-      });
-      if (!review) {
-        throw new NotFoundException('Review not found.');
-      }
-    }
-  }
-
   private async assertAssignable(
     tenantId: string,
     initiativeId: string | undefined,
-    milestoneId?: string,
-    assigneeUserId?: string,
+    milestoneId?: string | null,
+    assigneeUserId?: string | null,
   ): Promise<void> {
     if (milestoneId) {
       if (!initiativeId) {
         throw new UnprocessableEntityException(
-          'A milestone can only be linked through its own initiative.',
+          withReason(
+            'execution.milestoneNeedsInitiative',
+            'A milestone can only be linked through its own initiative.',
+          ),
         );
       }
       const milestone = await prisma.milestone.findFirst({
@@ -87,7 +77,10 @@ export class ActionsService {
       });
       if (!milestone) {
         throw new UnprocessableEntityException(
-          'This milestone does not belong to this initiative.',
+          withReason(
+            'execution.milestoneOtherInitiative',
+            'This milestone does not belong to this initiative.',
+          ),
         );
       }
     }
@@ -98,7 +91,10 @@ export class ActionsService {
       });
       if (!membership) {
         throw new UnprocessableEntityException(
-          'The assignee must be an active member of this tenant.',
+          withReason(
+            'execution.assigneeNotMember',
+            'The assignee must be an active member of this organization.',
+          ),
         );
       }
     }
@@ -107,14 +103,14 @@ export class ActionsService {
   async create(tenantId: string, input: CreateActionInput, actingUserId: string): Promise<Action> {
     if (!input.initiativeId && !input.reviewId) {
       throw new UnprocessableEntityException(
-        'An action needs to belong to an initiative or a review.',
+        withReason(
+          'execution.actionNeedsParent',
+          'An action needs to belong to an initiative or a review.',
+        ),
       );
     }
-    await this.assertParentsExist(tenantId, input.initiativeId, input.reviewId);
     if (!input.assigneeUserId && !input.assigneeExternalName?.trim()) {
-      throw new UnprocessableEntityException(
-        'An action needs an assignee — a tenant member or a named counterpart.',
-      );
+      throw assigneeRequired();
     }
     await this.assertAssignable(
       tenantId,
@@ -123,19 +119,23 @@ export class ActionsService {
       input.assigneeUserId,
     );
 
-    const action = await prisma.action.create({
-      data: {
-        tenantId,
-        initiativeId: input.initiativeId,
-        reviewId: input.reviewId,
-        milestoneId: input.milestoneId,
-        title: input.title,
-        assigneeUserId: input.assigneeUserId,
-        assigneeExternalName: input.assigneeExternalName,
-        dueDate: input.dueDate ? new Date(input.dueDate) : undefined,
-        createdById: actingUserId,
-        updatedById: actingUserId,
-      },
+    const action = await prisma.$transaction(async (tx) => {
+      if (input.initiativeId) await lockOpenInitiative(tx, tenantId, input.initiativeId);
+      if (input.reviewId) await lockOpenReview(tx, tenantId, input.reviewId);
+      return tx.action.create({
+        data: {
+          tenantId,
+          initiativeId: input.initiativeId,
+          reviewId: input.reviewId,
+          milestoneId: input.milestoneId,
+          title: input.title,
+          assigneeUserId: input.assigneeUserId,
+          assigneeExternalName: input.assigneeExternalName,
+          dueDate: toDate(input.dueDate),
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+      });
     });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
@@ -155,17 +155,26 @@ export class ActionsService {
   ): Promise<Action> {
     const current = await prisma.action.findFirst({ where: { id: actionId, tenantId } });
     if (!current) {
-      throw new NotFoundException('Action not found.');
+      throw new NotFoundException(withReason('execution.actionNotFound', 'Action not found.'));
     }
 
     if (status && status !== current.status) {
       if (!VALID_TRANSITIONS[current.status].includes(status)) {
         throw new UnprocessableEntityException(
-          `Cannot move an action from ${current.status} to ${status}.`,
+          withReason(
+            'execution.invalidActionTransition',
+            `Cannot move an action from ${current.status} to ${status}.`,
+            { from: current.status, to: status },
+          ),
         );
       }
       if (status === 'BLOCKED' && !blockerReason?.trim()) {
-        throw new UnprocessableEntityException('Moving an action to Blocked requires a reason.');
+        throw new UnprocessableEntityException(
+          withReason(
+            'execution.blockerReasonRequired',
+            'Moving an action to Blocked requires a reason.',
+          ),
+        );
       }
     }
 
@@ -176,9 +185,7 @@ export class ActionsService {
         ? data.assigneeExternalName
         : current.assigneeExternalName;
     if (!effectiveAssigneeUserId && !effectiveExternalName?.trim()) {
-      throw new UnprocessableEntityException(
-        'An action needs an assignee — a tenant member or a named counterpart.',
-      );
+      throw assigneeRequired();
     }
     if (data.milestoneId !== undefined || data.assigneeUserId !== undefined) {
       await this.assertAssignable(
@@ -200,7 +207,7 @@ export class ActionsService {
           where: { id: actionId, tenantId, version },
           data: {
             ...data,
-            dueDate: data.dueDate ? new Date(data.dueDate) : undefined,
+            dueDate: toDate(data.dueDate),
             status,
             blockerReason:
               status === 'BLOCKED' ? blockerReason : status ? null : (blockerReason ?? undefined),
@@ -224,7 +231,10 @@ export class ActionsService {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This action was changed by someone else. Refresh and try again.',
+          withReason(
+            'execution.actionChanged',
+            'This action was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;

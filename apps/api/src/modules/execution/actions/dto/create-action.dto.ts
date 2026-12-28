@@ -1,5 +1,6 @@
-import { IsDateString, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRealDate } from '../../../../common/validators';
 
 /** INIT-03: "members or referenced counterpart owners" — at least one of `assigneeUserId`/`assigneeExternalName` is required (checked in the service, not here). */
 export class CreateActionDto {
@@ -27,6 +28,6 @@ export class CreateActionDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   dueDate?: string;
 }

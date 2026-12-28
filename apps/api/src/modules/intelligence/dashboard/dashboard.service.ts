@@ -5,9 +5,11 @@ import {
   type Action,
   type Decision,
   type Initiative,
+  type MembershipRole,
   type Outcome,
   type Partnership,
 } from '@revn/db';
+import { startOfToday } from '../../../common/calendar-day';
 
 const LIST_LIMIT = 10;
 /** Blocked work is listed first, but always leaves this much room for overdue work. */
@@ -20,48 +22,33 @@ const OVERDUE_RESERVE = LIST_LIMIT / 2;
 // is a documented, reasonable choice.
 const DUE_SOON_WINDOW_DAYS = 7;
 
-/**
- * Date-only fields are stored as midnight UTC of the calendar day, so "today"
- * has to be expressed the same way: the organization's own calendar date, at
- * midnight UTC. Work due today is not overdue until that day has ended there.
- */
-export function startOfToday(now: Date, timezone: string): Date {
-  const dayIn = (timeZone: string) =>
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(now);
-  let today: string;
-  try {
-    today = dayIn(timezone);
-  } catch {
-    // A zone saved before the settings endpoint checked it. The dashboard is
-    // the home page, so an unreadable setting must not take it down.
-    today = dayIn('UTC');
-  }
-  return new Date(`${today}T00:00:00.000Z`);
-}
+// Only what the Command Center shows. The full records carry success measures
+// and blocker reasons that nobody opened the overview to read.
+const INITIATIVE_FIELDS = { id: true, objective: true, stage: true } as const;
+const ACTION_FIELDS = { id: true, title: true } as const;
+
+type DashboardInitiative = Pick<Initiative, keyof typeof INITIATIVE_FIELDS>;
+type DashboardAction = Pick<Action, keyof typeof ACTION_FIELDS>;
 
 export interface DashboardResponse {
   kpis: {
     activePartnerships: number;
     atRiskPartnerships: number;
-    openInitiatives: number;
+    /** Null for a Reviewer, who has no access to initiatives. */
+    openInitiatives: number | null;
     pendingDecisions: number;
     reviewsDue: number;
     outcomesAwaitingVerification: number;
   };
   exceptions: {
     atRiskPartnerships: Partnership[];
-    blockedInitiatives: Initiative[];
-    blockedActions: Action[];
+    blockedInitiatives: DashboardInitiative[];
+    blockedActions: DashboardAction[];
     rejectedOutcomes: Outcome[];
   };
   reviewsDue: Partnership[];
   pendingDecisions: Decision[];
-  initiativesNeedingAttention: Initiative[];
+  initiativesNeedingAttention: DashboardInitiative[];
 }
 
 @Injectable()
@@ -74,8 +61,12 @@ export class DashboardService {
    * section's own "no data" empty state instead of this endpoint faking a
    * result. Same for finance-restricted data — Revenue Share doesn't exist
    * yet, so there's nothing to restrict. See docs/DECISIONS.md.
+   *
+   * §2.3 gives a Reviewer no access to initiatives or actions, so for that
+   * role those parts are left empty here rather than hidden on the page.
    */
-  async get(tenantId: string): Promise<DashboardResponse> {
+  async get(tenantId: string, role: MembershipRole): Promise<DashboardResponse> {
+    const seesExecution = role !== 'REVIEWER';
     const now = new Date();
     const { timezone } = await prisma.tenant.findUniqueOrThrow({
       where: { id: tenantId },
@@ -110,52 +101,63 @@ export class DashboardService {
       prisma.partnership.count({ where: { tenantId, stage: 'AT_RISK' } }),
       prisma.partnership.findMany({
         where: { tenantId, stage: 'AT_RISK' },
-        orderBy: { updatedAt: 'desc' },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         take: LIST_LIMIT,
       }),
-      prisma.initiative.count({ where: { tenantId, stage: { in: ['ACTIVE', 'BLOCKED'] } } }),
+      seesExecution
+        ? prisma.initiative.count({ where: { tenantId, stage: { in: ['ACTIVE', 'BLOCKED'] } } })
+        : null,
       prisma.decision.count({ where: { tenantId, status: 'PENDING_APPROVAL' } }),
       prisma.decision.findMany({
         where: { tenantId, status: 'PENDING_APPROVAL' },
-        orderBy: { createdAt: 'asc' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         take: LIST_LIMIT,
       }),
       prisma.partnership.count({ where: reviewsDueWhere }),
       prisma.partnership.findMany({
         where: reviewsDueWhere,
-        orderBy: { nextReviewAt: 'asc' },
+        orderBy: [{ nextReviewAt: 'asc' }, { id: 'asc' }],
         take: LIST_LIMIT,
       }),
       prisma.outcome.count({
         where: { tenantId, status: { in: ['SUBMITTED', 'VERIFICATION_REQUIRED'] } },
       }),
-      prisma.initiative.findMany({
-        where: { tenantId, stage: 'BLOCKED' },
-        orderBy: { updatedAt: 'desc' },
-        take: LIST_LIMIT,
-      }),
-      prisma.action.findMany({
-        where: {
-          tenantId,
-          status: 'BLOCKED',
-          OR: [
-            { initiativeId: null },
-            { initiative: { stage: { notIn: ['COMPLETED', 'CANCELLED'] } } },
-          ],
-        },
-        orderBy: { updatedAt: 'desc' },
-        take: LIST_LIMIT,
-      }),
+      seesExecution
+        ? prisma.initiative.findMany({
+            select: INITIATIVE_FIELDS,
+            where: { tenantId, stage: 'BLOCKED' },
+            orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+            take: LIST_LIMIT,
+          })
+        : [],
+      seesExecution
+        ? prisma.action.findMany({
+            select: ACTION_FIELDS,
+            where: {
+              tenantId,
+              status: 'BLOCKED',
+              OR: [
+                { initiativeId: null },
+                { initiative: { stage: { notIn: ['COMPLETED', 'CANCELLED'] } } },
+              ],
+            },
+            orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+            take: LIST_LIMIT,
+          })
+        : [],
       prisma.outcome.findMany({
         where: { tenantId, status: 'REJECTED' },
-        orderBy: { updatedAt: 'desc' },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         take: LIST_LIMIT,
       }),
-      prisma.initiative.findMany({
-        where: { tenantId, stage: 'ACTIVE', targetDate: { lt: today } },
-        orderBy: { targetDate: 'asc' },
-        take: LIST_LIMIT,
-      }),
+      seesExecution
+        ? prisma.initiative.findMany({
+            select: INITIATIVE_FIELDS,
+            where: { tenantId, stage: 'ACTIVE', targetDate: { lt: today } },
+            orderBy: [{ targetDate: 'asc' }, { id: 'asc' }],
+            take: LIST_LIMIT,
+          })
+        : [],
     ]);
 
     // "Needing attention" = blocked outright, or active with a missed target

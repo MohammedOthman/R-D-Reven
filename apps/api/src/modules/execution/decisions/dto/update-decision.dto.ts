@@ -1,28 +1,19 @@
-import {
-  IsDateString,
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  Min,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRecordVersion } from '../../../../common/record-version';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 
 const SETTABLE_STATUSES = ['APPROVED', 'REJECTED'] as const;
 type SettableStatus = (typeof SETTABLE_STATUSES)[number];
 
 export class UpdateDecisionDto {
-  /** The version the client last read — PRD §4.1 optimistic concurrency. */
   @ApiProperty()
-  @IsInt()
-  @Min(1)
+  @IsRecordVersion()
   version!: number;
 
   /** Only APPROVED/REJECTED are settable here — RECORDED/PENDING_APPROVAL are system-assigned at creation. */
   @ApiPropertyOptional({ enum: SETTABLE_STATUSES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(SETTABLE_STATUSES)
   status?: SettableStatus;
 
@@ -36,29 +27,29 @@ export class UpdateDecisionDto {
   @IsOptional()
   @IsString()
   @MaxLength(100)
-  type?: string;
+  type?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(2000)
-  alternatives?: string;
+  alternatives?: string | null;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   @MinLength(1)
   @MaxLength(4000)
   rationale?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsDateString()
+  @IsOmittable()
+  @IsRealDate()
   effectiveDate?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(2000)
-  impact?: string;
+  impact?: string | null;
 }

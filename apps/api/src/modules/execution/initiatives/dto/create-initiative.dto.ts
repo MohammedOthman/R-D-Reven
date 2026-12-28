@@ -1,5 +1,4 @@
 import {
-  IsDateString,
   IsIn,
   IsObject,
   IsOptional,
@@ -9,6 +8,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 import type { InitiativeVisibility } from '@revn/db';
 
 const VISIBILITY_VALUES: InitiativeVisibility[] = ['PRIVATE', 'SHAREABLE'];
@@ -31,7 +31,7 @@ export class CreateInitiativeDto {
   successMeasure?: Record<string, unknown>;
 
   @ApiPropertyOptional({ enum: VISIBILITY_VALUES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(VISIBILITY_VALUES)
   visibility?: InitiativeVisibility;
 
@@ -42,11 +42,11 @@ export class CreateInitiativeDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   startDate?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   targetDate?: string;
 }

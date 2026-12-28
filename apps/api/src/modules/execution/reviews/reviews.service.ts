@@ -2,13 +2,15 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, prisma, type Review, type ReviewStage } from '@revn/db';
+import { startOfToday } from '../../../common/calendar-day';
+import { withReason } from '../../../common/reason';
 import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
+import { assertReviewOpen, partnershipNotFound, reviewNotFound } from '../parents';
 
 export interface CreateReviewInput {
   partnershipId: string;
@@ -18,14 +20,15 @@ export interface CreateReviewInput {
   participantUserIds?: string[];
 }
 
+/** On `period`, `ownerId` and `notes` null removes the value and undefined leaves it alone. */
 export interface UpdateReviewInput {
   version: number;
   stage?: ReviewStage;
   scheduledFor?: string;
-  period?: string;
-  ownerId?: string;
+  period?: string | null;
+  ownerId?: string | null;
   participantUserIds?: string[];
-  notes?: string;
+  notes?: string | null;
   notesClassification?: string;
   nextReviewAt?: string;
 }
@@ -51,7 +54,7 @@ export class ReviewsService {
   list(tenantId: string, partnershipId?: string): Promise<Review[]> {
     return prisma.review.findMany({
       where: { tenantId, ...(partnershipId ? { partnershipId } : {}) },
-      orderBy: { scheduledFor: 'desc' },
+      orderBy: [{ scheduledFor: 'desc' }, { id: 'desc' }],
     });
   }
 
@@ -59,21 +62,17 @@ export class ReviewsService {
     const review = await prisma.review.findFirst({
       where: { id: reviewId, tenantId },
       include: {
-        decisions: { orderBy: { createdAt: 'asc' } },
-        actions: { orderBy: { createdAt: 'asc' } },
+        decisions: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+        actions: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
       },
     });
-    if (!review) {
-      throw new NotFoundException('Review not found.');
-    }
+    if (!review) throw reviewNotFound();
     return review;
   }
 
   private async getPlain(tenantId: string, reviewId: string): Promise<Review> {
     const review = await prisma.review.findFirst({ where: { id: reviewId, tenantId } });
-    if (!review) {
-      throw new NotFoundException('Review not found.');
-    }
+    if (!review) throw reviewNotFound();
     return review;
   }
 
@@ -81,9 +80,7 @@ export class ReviewsService {
     const partnership = await prisma.partnership.findFirst({
       where: { id: input.partnershipId, tenantId },
     });
-    if (!partnership) {
-      throw new NotFoundException('Partnership not found.');
-    }
+    if (!partnership) throw partnershipNotFound();
     await assertActiveMembers(tenantId, [input.ownerId, ...(input.participantUserIds ?? [])]);
 
     const review = await prisma.review.create({
@@ -115,17 +112,22 @@ export class ReviewsService {
     actingUserId: string,
   ): Promise<Review> {
     const current = await this.getPlain(tenantId, reviewId);
+    assertReviewOpen(current.stage);
     await assertActiveMembers(tenantId, [
       data.ownerId === current.ownerId ? undefined : data.ownerId,
       ...(data.participantUserIds ?? []).filter((id) => !current.participantUserIds.includes(id)),
     ]);
 
     const targetStage = stage ?? current.stage;
-    const completing = targetStage === 'COMPLETED' && current.stage !== 'COMPLETED';
+    const completing = targetStage === 'COMPLETED';
     if (stage && stage !== current.stage) {
       if (!VALID_TRANSITIONS[current.stage].includes(stage)) {
         throw new UnprocessableEntityException(
-          `Cannot move a review from ${current.stage} to ${stage}.`,
+          withReason(
+            'execution.invalidReviewTransition',
+            `Cannot move a review from ${current.stage} to ${stage}.`,
+            { from: current.stage, to: stage },
+          ),
         );
       }
     }
@@ -136,24 +138,7 @@ export class ReviewsService {
       snapshotFields = await this.captureSnapshot(tenantId, current.partnershipId);
     }
 
-    if (stage === 'COMPLETED' && current.stage !== 'COMPLETED') {
-      if (!nextReviewAt) {
-        throw new UnprocessableEntityException(
-          'Completing a review requires the next review date.',
-        );
-      }
-      const [pendingDecisions, openActions] = await Promise.all([
-        prisma.decision.count({ where: { reviewId, tenantId, status: 'PENDING_APPROVAL' } }),
-        prisma.action.count({
-          where: { reviewId, tenantId, status: { in: ['OPEN', 'IN_PROGRESS', 'BLOCKED'] } },
-        }),
-      ]);
-      if (pendingDecisions > 0 || openActions > 0) {
-        throw new UnprocessableEntityException(
-          `Cannot complete this review: ${pendingDecisions} decision(s) still pending approval and ${openActions} follow-up action(s) still open.`,
-        );
-      }
-    }
+    if (completing) await this.assertNextReviewAhead(tenantId, nextReviewAt);
 
     try {
       const review = await prisma.$transaction(async (tx) => {
@@ -166,15 +151,34 @@ export class ReviewsService {
               Review['notesClassification'] | undefined,
             stage: targetStage,
             ...(snapshotFields ?? {}),
-            nextReviewAt: nextReviewAt ? new Date(nextReviewAt) : current.nextReviewAt,
+            nextReviewAt: nextReviewAt ? new Date(nextReviewAt) : undefined,
             completedAt: completing ? new Date() : undefined,
             updatedById: actingUserId,
             version: { increment: 1 },
           },
         });
 
-        // Only completing a review sets the partnership's next date. Editing
-        // an old one later must not overwrite what a newer review decided.
+        // Counted after the update above has locked the review. New decisions
+        // and actions take the same lock, so none can slip in before the commit.
+        if (completing) {
+          const pendingDecisions = await tx.decision.count({
+            where: { reviewId, tenantId, status: 'PENDING_APPROVAL' },
+          });
+          const openActions = await tx.action.count({
+            where: { reviewId, tenantId, status: { in: ['OPEN', 'IN_PROGRESS', 'BLOCKED'] } },
+          });
+          if (pendingDecisions > 0 || openActions > 0) {
+            throw new UnprocessableEntityException(
+              withReason(
+                'execution.reviewHasOpenItems',
+                `This review still has open items. Decisions waiting for approval: ${pendingDecisions}. Follow-up actions still open: ${openActions}.`,
+                { pendingDecisions, openActions },
+              ),
+            );
+          }
+        }
+
+        // Only completing a review sets the partnership's next date.
         if (completing && nextReviewAt) {
           await tx.partnership.update({
             where: { id: current.partnershipId },
@@ -185,7 +189,7 @@ export class ReviewsService {
         return updated;
       });
 
-      if (stage === 'COMPLETED' && current.stage !== 'COMPLETED') {
+      if (completing) {
         const [decisions, followups] = await Promise.all([
           prisma.decision.count({ where: { reviewId, tenantId } }),
           prisma.action.count({ where: { reviewId, tenantId } }),
@@ -210,10 +214,37 @@ export class ReviewsService {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This review was changed by someone else. Refresh and try again.',
+          withReason(
+            'execution.reviewChanged',
+            'This review was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;
+    }
+  }
+
+  private async assertNextReviewAhead(
+    tenantId: string,
+    nextReviewAt: string | undefined,
+  ): Promise<void> {
+    if (!nextReviewAt) {
+      throw new UnprocessableEntityException(
+        withReason(
+          'execution.nextReviewRequired',
+          'Completing a review requires the next review date.',
+        ),
+      );
+    }
+    const { timezone } = await prisma.tenant.findUniqueOrThrow({
+      where: { id: tenantId },
+      select: { timezone: true },
+    });
+    const tomorrow = startOfToday(new Date(), timezone).getTime() + 24 * 60 * 60 * 1000;
+    if (new Date(nextReviewAt).getTime() < tomorrow) {
+      throw new UnprocessableEntityException(
+        withReason('execution.nextReviewNotAhead', 'The next review date must be after today.'),
+      );
     }
   }
 

@@ -150,6 +150,48 @@ describe('InitiativesService.update — stage transitions', () => {
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
+  it.each([{}, { type: ' ', target: '' }, { unit: 'SAR' }])(
+    'does not count %j as a success measure',
+    async (successMeasure) => {
+      initiativeFindFirst.mockResolvedValue(initiative({ stage: 'APPROVED', successMeasure }));
+      await expect(
+        new InitiativesService().update(
+          'tenant-1',
+          'init-1',
+          { version: 1, stage: 'ACTIVE' },
+          'user-1',
+        ),
+      ).rejects.toMatchObject({ response: { reason: 'execution.successMeasureRequired' } });
+    },
+  );
+
+  it.each(['COMPLETED', 'CANCELLED'])('refuses any change to a %s initiative', async (stage) => {
+    initiativeFindFirst.mockResolvedValue(initiative({ stage }));
+    await expect(
+      new InitiativesService().update(
+        'tenant-1',
+        'init-1',
+        { version: 1, health: 'HEALTHY' },
+        'user-1',
+      ),
+    ).rejects.toMatchObject({ response: { reason: 'execution.initiativeClosed' } });
+    expect(initiativeUpdate).not.toHaveBeenCalled();
+  });
+
+  it('checks the order of dates against the one already saved', async () => {
+    initiativeFindFirst.mockResolvedValue(initiative({ startDate: new Date('2027-03-01') }));
+    initiativeUpdate.mockResolvedValue(initiative());
+    const save = (targetDate: string | null) =>
+      new InitiativesService().update('tenant-1', 'init-1', { version: 1, targetDate }, 'user-1');
+
+    await expect(save('2027-02-28')).rejects.toMatchObject({
+      response: { reason: 'execution.startAfterTarget' },
+    });
+    await save('2027-03-01');
+    await save(null);
+    expect(initiativeUpdate).toHaveBeenCalledTimes(2);
+  });
+
   it('allows Approved -> Active once a success measure is set', async () => {
     initiativeFindFirst.mockResolvedValue(initiative({ stage: 'APPROVED' }));
     initiativeUpdate.mockResolvedValue(initiative({ stage: 'ACTIVE' }));

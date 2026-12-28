@@ -7,8 +7,16 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma, prisma, type Decision, type MembershipRole } from '@revn/db';
+import { withEditor } from '../../../common/content-editors';
+import { withReason } from '../../../common/reason';
 import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
+import {
+  assertInitiativeInPartnership,
+  lockOpenReview,
+  nothingToChange,
+  reviewNotFound,
+} from '../parents';
 
 export interface CreateDecisionInput {
   type?: string;
@@ -25,11 +33,11 @@ export interface UpdateDecisionInput {
   version: number;
   status?: 'APPROVED' | 'REJECTED';
   approvalNote?: string;
-  type?: string;
-  alternatives?: string;
+  type?: string | null;
+  alternatives?: string | null;
   rationale?: string;
   effectiveDate?: string;
-  impact?: string;
+  impact?: string | null;
 }
 
 // DEC-02 / §2.3: Executive's "Approve" cell is real capability here (unlike
@@ -49,14 +57,14 @@ export class DecisionsService {
   ): Promise<Decision[]> {
     return prisma.decision.findMany({
       where: { tenantId, ...filters },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 
   async get(tenantId: string, decisionId: string): Promise<Decision> {
     const decision = await prisma.decision.findFirst({ where: { id: decisionId, tenantId } });
     if (!decision) {
-      throw new NotFoundException('Decision not found.');
+      throw new NotFoundException(withReason('execution.decisionNotFound', 'Decision not found.'));
     }
     return decision;
   }
@@ -68,37 +76,31 @@ export class DecisionsService {
     actingUserId: string,
   ): Promise<Decision> {
     const review = await prisma.review.findFirst({ where: { id: reviewId, tenantId } });
-    if (!review) {
-      throw new NotFoundException('Review not found.');
-    }
-    if (input.initiativeId) {
-      const initiative = await prisma.initiative.findFirst({
-        where: { id: input.initiativeId, tenantId },
-        select: { id: true },
-      });
-      if (!initiative) {
-        throw new NotFoundException('Initiative not found.');
-      }
-    }
+    if (!review) throw reviewNotFound();
+    await assertInitiativeInPartnership(tenantId, input.initiativeId, review.partnershipId);
     await assertActiveMembers(tenantId, [input.deciderId]);
 
-    const decision = await prisma.decision.create({
-      data: {
-        tenantId,
-        partnershipId: review.partnershipId,
-        reviewId,
-        initiativeId: input.initiativeId,
-        type: input.type,
-        alternatives: input.alternatives,
-        rationale: input.rationale,
-        deciderId: input.deciderId ?? actingUserId,
-        effectiveDate: new Date(input.effectiveDate),
-        impact: input.impact,
-        requiresApproval: input.requiresApproval ?? false,
-        status: input.requiresApproval ? 'PENDING_APPROVAL' : 'RECORDED',
-        createdById: actingUserId,
-        updatedById: actingUserId,
-      },
+    const decision = await prisma.$transaction(async (tx) => {
+      await lockOpenReview(tx, tenantId, reviewId);
+      return tx.decision.create({
+        data: {
+          tenantId,
+          partnershipId: review.partnershipId,
+          reviewId,
+          initiativeId: input.initiativeId,
+          type: input.type,
+          alternatives: input.alternatives,
+          rationale: input.rationale,
+          deciderId: input.deciderId ?? actingUserId,
+          effectiveDate: new Date(input.effectiveDate),
+          impact: input.impact,
+          requiresApproval: input.requiresApproval ?? false,
+          status: input.requiresApproval ? 'PENDING_APPROVAL' : 'RECORDED',
+          contentEditorIds: [actingUserId],
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+      });
     });
 
     // PRD-required analytics event (§5.2's event schema) — fired once, at
@@ -132,34 +134,56 @@ export class DecisionsService {
     // "Yes" — the route itself accepts Executive (it must, to reach the
     // approval branch below), so plain field edits are blocked here instead.
     const editingContent = Object.values(data).some((value) => value !== undefined);
-    if (membership?.role === 'EXECUTIVE' && editingContent) {
-      throw new ForbiddenException('Executives can approve or reject decisions, not edit them.');
+    if (membership?.role === 'EXECUTIVE' && !status) {
+      throw new ForbiddenException(
+        withReason(
+          'execution.executiveCannotEditDecision',
+          'Executives can approve or reject decisions, not edit them.',
+        ),
+      );
     }
+    if (!editingContent && !status) throw nothingToChange();
     // INV-004 is worth nothing if the text can change after, or in the same
     // breath as, the approval that vouches for it.
     if (editingContent && (current.status === 'APPROVED' || current.status === 'REJECTED')) {
       throw new UnprocessableEntityException(
-        'This decision has already been approved or rejected. Record a new decision instead.',
+        withReason(
+          'execution.decisionDecided',
+          'This decision has already been approved or rejected. Record a new decision instead.',
+        ),
       );
     }
     if (editingContent && status) {
       throw new UnprocessableEntityException(
-        'Approve or reject this decision as recorded, or edit it first — not both in one step.',
+        withReason(
+          'execution.decisionEditAndDecide',
+          'Approve or reject this decision as recorded, or edit it first. Do not do both in one step.',
+        ),
       );
     }
 
     if (status) {
       if (current.status !== 'PENDING_APPROVAL') {
-        throw new UnprocessableEntityException('This decision is not pending approval.');
+        throw new UnprocessableEntityException(
+          withReason('execution.decisionNotPending', 'This decision is not pending approval.'),
+        );
       }
       // INV-004: a decision cannot be approved by an unauthorized role or by
-      // its own creator when separation of duties is enabled.
-      if (current.createdById === actingUserId) {
-        throw new ForbiddenException('You cannot approve or reject your own decision.');
+      // anyone who wrote it, whether they recorded it or changed it later.
+      if (withEditor(current.contentEditorIds, current.createdById).includes(actingUserId)) {
+        throw new ForbiddenException(
+          withReason(
+            'execution.ownDecision',
+            'You wrote or edited this decision, so someone else must approve or reject it.',
+          ),
+        );
       }
       if (!membership || !APPROVE_ROLES.includes(membership.role)) {
         throw new ForbiddenException(
-          'Only an owner or executive can approve or reject a restricted decision.',
+          withReason(
+            'execution.decisionApprovalForbidden',
+            'Only an owner or executive can approve or reject a restricted decision.',
+          ),
         );
       }
     }
@@ -169,6 +193,9 @@ export class DecisionsService {
         where: { id: decisionId, tenantId, version },
         data: {
           ...data,
+          contentEditorIds: editingContent
+            ? withEditor(current.contentEditorIds, actingUserId)
+            : undefined,
           effectiveDate: data.effectiveDate ? new Date(data.effectiveDate) : undefined,
           status,
           approvedById: status ? actingUserId : undefined,
@@ -178,26 +205,27 @@ export class DecisionsService {
           version: { increment: 1 },
         },
       });
-      if (status || editingContent) {
-        await recordAuditEvent(tenantId, {
-          actorId: actingUserId,
-          action:
-            status === 'APPROVED'
-              ? 'decision_approved'
-              : status === 'REJECTED'
-                ? 'decision_rejected'
-                : 'decision_updated',
-          objectType: 'Decision',
-          objectId: updated.id,
-          before: current,
-          after: updated,
-        });
-      }
+      await recordAuditEvent(tenantId, {
+        actorId: actingUserId,
+        action:
+          status === 'APPROVED'
+            ? 'decision_approved'
+            : status === 'REJECTED'
+              ? 'decision_rejected'
+              : 'decision_updated',
+        objectType: 'Decision',
+        objectId: updated.id,
+        before: current,
+        after: updated,
+      });
       return updated;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This decision was changed by someone else. Refresh and try again.',
+          withReason(
+            'execution.decisionChanged',
+            'This decision was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;

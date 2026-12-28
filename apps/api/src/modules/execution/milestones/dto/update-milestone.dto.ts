@@ -1,55 +1,57 @@
 import {
   IsBoolean,
-  IsDateString,
   IsInt,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   Min,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRecordVersion } from '../../../../common/record-version';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
+import { MAX_MILESTONE_ORDER } from './create-milestone.dto';
 
 export class UpdateMilestoneDto {
-  /** The version the client last read — PRD §4.1 optimistic concurrency. */
   @ApiProperty()
-  @IsInt()
-  @Min(1)
+  @IsRecordVersion()
   version!: number;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   @MinLength(1)
   @MaxLength(200)
   title?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsDateString()
+  @IsOmittable()
+  @IsRealDate()
   targetDate?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
-  ownerId?: string;
+  ownerId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  completionRule?: string;
+  completionRule?: string | null;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsInt()
   @Min(0)
+  @Max(MAX_MILESTONE_ORDER)
   order?: number;
 
   /** Toggles `completedAt` — true sets it to now, false clears it. */
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsBoolean()
   completed?: boolean;
 }

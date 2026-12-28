@@ -20,12 +20,17 @@ class FakePrismaClientKnownRequestError extends Error {
   }
 }
 
+const txClient = {
+  $queryRaw: async () => [{ stage: 'IN_PROGRESS' }],
+  decision: { create: (...args: unknown[]) => decisionCreate(...args) },
+};
+
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     review: { findFirst: (...args: unknown[]) => reviewFindFirst(...args) },
     decision: {
       findFirst: (...args: unknown[]) => decisionFindFirst(...args),
-      create: (...args: unknown[]) => decisionCreate(...args),
       update: (...args: unknown[]) => decisionUpdate(...args),
     },
     membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
@@ -46,6 +51,7 @@ function decision(overrides: Record<string, unknown> = {}) {
     requiresApproval: true,
     status: 'PENDING_APPROVAL',
     createdById: 'user-1',
+    contentEditorIds: ['user-1'],
     version: 1,
     ...overrides,
   };
@@ -138,6 +144,21 @@ describe('DecisionsService.update — approval and separation of duties', () => 
     expect(decisionUpdate).not.toHaveBeenCalled();
   });
 
+  it('rejects approval by someone who edited the decision', async () => {
+    decisionFindFirst.mockResolvedValue(decision({ contentEditorIds: ['user-1', 'user-2'] }));
+    membershipFindFirst.mockResolvedValue({ role: 'OWNER' });
+
+    await expect(
+      new DecisionsService().update(
+        'tenant-1',
+        'decision-1',
+        { version: 1, status: 'APPROVED' },
+        'user-2',
+      ),
+    ).rejects.toMatchObject({ status: 403, response: { reason: 'execution.ownDecision' } });
+    expect(decisionUpdate).not.toHaveBeenCalled();
+  });
+
   it('rejects approval by a role outside Owner/Executive', async () => {
     decisionFindFirst.mockResolvedValue(
       decision({ status: 'PENDING_APPROVAL', createdById: 'user-1' }),
@@ -201,7 +222,12 @@ describe('DecisionsService.update — approval and separation of duties', () => 
     );
 
     expect(decisionUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ rationale: 'New rationale' }) }),
+      expect.objectContaining({
+        data: expect.objectContaining({
+          rationale: 'New rationale',
+          contentEditorIds: ['user-1'],
+        }),
+      }),
     );
   });
 

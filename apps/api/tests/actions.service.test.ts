@@ -1,8 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 
-const initiativeFindFirst = vi.fn();
-const reviewFindFirst = vi.fn();
 const milestoneFindFirst = vi.fn();
 const membershipFindFirst = vi.fn();
 const actionFindFirst = vi.fn();
@@ -17,22 +15,23 @@ class FakePrismaClientKnownRequestError extends Error {
   }
 }
 
+/** The locked parent row: its stage, or nothing when it does not exist. */
+const lockParent = vi.fn();
 const txClient = {
-  $queryRaw: vi.fn(async () => []),
-  action: { update: (...args: unknown[]) => actionUpdate(...args) },
+  $queryRaw: (...args: unknown[]) => lockParent(...args),
+  action: {
+    create: (...args: unknown[]) => actionCreate(...args),
+    update: (...args: unknown[]) => actionUpdate(...args),
+  },
 };
 
 vi.mock('@revn/db', () => ({
   prisma: {
     $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
-    initiative: { findFirst: (...args: unknown[]) => initiativeFindFirst(...args) },
-    review: { findFirst: (...args: unknown[]) => reviewFindFirst(...args) },
     milestone: { findFirst: (...args: unknown[]) => milestoneFindFirst(...args) },
     membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
     action: {
       findFirst: (...args: unknown[]) => actionFindFirst(...args),
-      create: (...args: unknown[]) => actionCreate(...args),
-      update: (...args: unknown[]) => actionUpdate(...args),
     },
   },
   Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError },
@@ -62,15 +61,14 @@ function action(overrides: Record<string, unknown> = {}) {
 
 describe('ActionsService.create', () => {
   beforeEach(() => {
-    initiativeFindFirst.mockReset();
-    reviewFindFirst.mockReset();
+    lockParent.mockReset();
     membershipFindFirst.mockReset();
     milestoneFindFirst.mockReset();
     actionCreate.mockReset();
   });
 
   it('throws NotFoundException when the initiative does not exist', async () => {
-    initiativeFindFirst.mockResolvedValue(null);
+    lockParent.mockResolvedValue([]);
     const service = new ActionsService();
 
     await expect(
@@ -93,7 +91,7 @@ describe('ActionsService.create', () => {
   });
 
   it('rejects an action with neither a member assignee nor an external name', async () => {
-    initiativeFindFirst.mockResolvedValue({ id: 'init-1' });
+    lockParent.mockResolvedValue([{ stage: 'ACTIVE' }]);
     const service = new ActionsService();
 
     await expect(
@@ -103,7 +101,7 @@ describe('ActionsService.create', () => {
   });
 
   it('rejects an assignee who is not an active tenant member', async () => {
-    initiativeFindFirst.mockResolvedValue({ id: 'init-1' });
+    lockParent.mockResolvedValue([{ stage: 'ACTIVE' }]);
     membershipFindFirst.mockResolvedValue(null);
     const service = new ActionsService();
 
@@ -116,8 +114,20 @@ describe('ActionsService.create', () => {
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
+  it.each(['COMPLETED', 'CANCELLED'])('refuses a new action on a %s initiative', async (stage) => {
+    lockParent.mockResolvedValue([{ stage }]);
+    await expect(
+      new ActionsService().create(
+        'tenant-1',
+        { initiativeId: 'init-1', title: 'x', assigneeExternalName: 'Jane' },
+        'user-1',
+      ),
+    ).rejects.toMatchObject({ response: { reason: 'execution.initiativeClosed' } });
+    expect(actionCreate).not.toHaveBeenCalled();
+  });
+
   it('creates an action linked only to a review, with an external counterpart assignee', async () => {
-    reviewFindFirst.mockResolvedValue({ id: 'review-1' });
+    lockParent.mockResolvedValue([{ stage: 'IN_PROGRESS' }]);
     actionCreate.mockResolvedValue(
       action({
         initiativeId: null,

@@ -20,10 +20,13 @@ class FakePrismaClientKnownRequestError extends Error {
 const txClient = {
   review: { update: (...args: unknown[]) => reviewUpdate(...args) },
   partnership: { update: (...args: unknown[]) => partnershipUpdate(...args) },
+  decision: { count: (...args: unknown[]) => decisionCount(...args) },
+  action: { count: (...args: unknown[]) => actionCount(...args) },
 };
 
 vi.mock('@revn/db', () => ({
   prisma: {
+    tenant: { findUniqueOrThrow: async () => ({ timezone: 'Asia/Riyadh' }) },
     review: {
       findFirst: (...args: unknown[]) => reviewFindFirst(...args),
       update: (...args: unknown[]) => reviewUpdate(...args),
@@ -129,6 +132,27 @@ describe('ReviewsService.update — stage transitions', () => {
     expect(reviewUpdate).not.toHaveBeenCalled();
   });
 
+  it('rejects completion with a next review date that is not after today', async () => {
+    reviewFindFirst.mockResolvedValue(review({ stage: 'IN_PROGRESS' }));
+    await expect(
+      new ReviewsService().update(
+        'tenant-1',
+        'review-1',
+        { version: 1, stage: 'COMPLETED', nextReviewAt: '2020-01-01' },
+        'user-1',
+      ),
+    ).rejects.toMatchObject({ response: { reason: 'execution.nextReviewNotAhead' } });
+    expect(reviewUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses any edit to a completed review', async () => {
+    reviewFindFirst.mockResolvedValue(review({ stage: 'COMPLETED' }));
+    await expect(
+      new ReviewsService().update('tenant-1', 'review-1', { version: 1, notes: 'x' }, 'user-1'),
+    ).rejects.toMatchObject({ response: { reason: 'execution.reviewClosed' } });
+    expect(reviewUpdate).not.toHaveBeenCalled();
+  });
+
   it('rejects completion with a decision still pending approval (T-008)', async () => {
     reviewFindFirst.mockResolvedValue(review({ stage: 'IN_PROGRESS' }));
     decisionCount.mockResolvedValue(1);
@@ -139,11 +163,13 @@ describe('ReviewsService.update — stage transitions', () => {
       service.update(
         'tenant-1',
         'review-1',
-        { version: 1, stage: 'COMPLETED', nextReviewAt: '2026-04-01T00:00:00Z' },
+        { version: 1, stage: 'COMPLETED', nextReviewAt: '2999-04-01T00:00:00Z' },
         'user-1',
       ),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
-    expect(reviewUpdate).not.toHaveBeenCalled();
+    // The review write rolls back with the transaction (covered against
+    // Postgres in integration/execution.test.ts).
+    expect(partnershipUpdate).not.toHaveBeenCalled();
   });
 
   it('rejects completion with an open follow-up action (T-008)', async () => {
@@ -156,7 +182,7 @@ describe('ReviewsService.update — stage transitions', () => {
       service.update(
         'tenant-1',
         'review-1',
-        { version: 1, stage: 'COMPLETED', nextReviewAt: '2026-04-01T00:00:00Z' },
+        { version: 1, stage: 'COMPLETED', nextReviewAt: '2999-04-01T00:00:00Z' },
         'user-1',
       ),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
@@ -172,14 +198,14 @@ describe('ReviewsService.update — stage transitions', () => {
     await service.update(
       'tenant-1',
       'review-1',
-      { version: 1, stage: 'COMPLETED', nextReviewAt: '2026-04-01T00:00:00Z' },
+      { version: 1, stage: 'COMPLETED', nextReviewAt: '2999-04-01T00:00:00Z' },
       'user-1',
     );
 
     expect(partnershipUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'ship-1' },
-        data: { nextReviewAt: new Date('2026-04-01T00:00:00Z'), version: { increment: 1 } },
+        data: { nextReviewAt: new Date('2999-04-01T00:00:00Z'), version: { increment: 1 } },
       }),
     );
   });
