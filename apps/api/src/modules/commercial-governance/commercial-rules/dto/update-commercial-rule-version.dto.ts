@@ -1,5 +1,7 @@
-import { IsDateString, IsIn, IsInt, IsObject, IsOptional, Min } from 'class-validator';
+import { IsIn, IsInt, IsObject, IsOptional, Max, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { MAX_INT4, MIN_INT4 } from '../../../../common/limits';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 
 const SETTABLE_STATUSES = ['APPROVED'] as const;
 type SettableStatus = (typeof SETTABLE_STATUSES)[number];
@@ -9,30 +11,33 @@ export class UpdateCommercialRuleVersionDto {
   @ApiProperty()
   @IsInt()
   @Min(1)
+  @Max(MAX_INT4)
   version!: number;
 
   @ApiPropertyOptional({ enum: SETTABLE_STATUSES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(SETTABLE_STATUSES)
   approvalStatus?: SettableStatus;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsObject()
   definition?: Record<string, unknown>;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsInt()
+  @Min(MIN_INT4)
+  @Max(MAX_INT4)
   precedence?: number;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsDateString()
+  @IsOmittable()
+  @IsRealDate()
   effectiveFrom?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   effectiveTo?: string;
 }

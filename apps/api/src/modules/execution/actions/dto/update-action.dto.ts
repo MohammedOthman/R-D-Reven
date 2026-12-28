@@ -1,34 +1,24 @@
-import {
-  IsDateString,
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Min,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRecordVersion } from '../../../../common/record-version';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 import type { ActionStatus } from '@revn/db';
 
 const STATUSES: ActionStatus[] = ['OPEN', 'IN_PROGRESS', 'BLOCKED', 'DONE', 'CANCELLED'];
 
 export class UpdateActionDto {
-  /** The version the client last read — PRD §4.1 optimistic concurrency. */
   @ApiProperty()
-  @IsInt()
-  @Min(1)
+  @IsRecordVersion()
   version!: number;
 
   @ApiPropertyOptional({ enum: STATUSES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(STATUSES)
   status?: ActionStatus;
 
   /** Required by the service when moving `status` to BLOCKED. */
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   @MaxLength(2000)
   blockerReason?: string;
@@ -37,10 +27,10 @@ export class UpdateActionDto {
   @IsOptional()
   @IsString()
   @MaxLength(2000)
-  completionNote?: string;
+  completionNote?: string | null;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   @MinLength(1)
   @MaxLength(500)
@@ -49,21 +39,21 @@ export class UpdateActionDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
-  milestoneId?: string;
+  milestoneId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
-  assigneeUserId?: string;
+  assigneeUserId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(200)
-  assigneeExternalName?: string;
+  assigneeExternalName?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
-  dueDate?: string;
+  @IsRealDate()
+  dueDate?: string | null;
 }

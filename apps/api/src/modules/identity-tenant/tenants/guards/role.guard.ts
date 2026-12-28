@@ -10,6 +10,7 @@ import type { FastifyRequest } from 'fastify';
 import type { Membership, MembershipRole } from '@revn/db';
 import { TenantsService } from '../tenants.service';
 import { REQUIRED_ROLES_KEY } from '../decorators/require-role.decorator';
+import { withReason } from '../../../../common/reason';
 import type { JwtPayload } from '../../auth/jwt-payload.type';
 
 /**
@@ -59,7 +60,9 @@ export class RoleGuard implements CanActivate {
         `Denied: user=${request.user.sub} tenant=${tenantId ?? '(none)'} route=${request.method} ${request.url} ` +
           `requiredRoles=${requiredRoles.join(',')} actualRole=${membership?.role ?? '(none)'}`,
       );
-      throw new ForbiddenException('You do not have permission to perform this action.');
+      throw new ForbiddenException(
+        withReason('common.noPermission', 'You do not have permission to perform this action.'),
+      );
     }
 
     request.membership = membership;

@@ -139,9 +139,7 @@ This starts both apps (via Turborepo):
 
 - Web: http://localhost:3000 — redirects to the public homepage at `/en`.
   **Open workspace** goes to `/en/workspace`, which requires authentication. Create an account at
-  http://localhost:3000/en/sign-up (any email/password ≥ 12 characters — no
-  email actually gets sent; a password-reset or invitation just logs the
-  link to the API's console, see `docs/DECISIONS.md`). A brand-new account
+  http://localhost:3000/en/sign-up (any email/password ≥ 12 characters — no email is sent unless `MAIL_*` is set; locally the API logs the link to its console, see `docs/DECISIONS.md`). A brand-new account
   gets routed to "create your organization" once, right after sign-up,
   becoming its owner. `/en/workspace` (every role but guest) is the Command Center —
   a KPI strip (active/at-risk partnerships, open initiatives, pending
@@ -205,11 +203,11 @@ This starts both apps (via Turborepo):
   is currently showing that user, and every export is itself logged as an
   audit event. The Design System Showcase is at
   http://localhost:3000/en/design-system (or `/ar/design-system` for the
-  Arabic/RTL layout).
+  Arabic/RTL layout), open to Owners and Admins, and to everyone in development.
   `/en/agreements` (owner/admin/executive/manager/reviewer — guest denied,
   pending Share Grant) lists agreements by partnership; "New agreement"
   starts one, and its workspace at `/en/agreements/[id]` shows status,
-  available transitions, and a version history you can add drafts to.
+  what you can do next, and a version history you can add drafts to.
   Approving a draft version (owner/admin/reviewer) is what actually moves
   the agreement to Effective — you can't set that status directly. A
   version already approved is immutable — edit only reaches a still-draft
@@ -220,7 +218,7 @@ This starts both apps (via Turborepo):
   sample cases through the rule and shows pass/fail inline before you
   approve it.
 - API: http://localhost:4000 — `/health`, `/health/ready` (both public), and
-  OpenAPI docs at `/docs`.
+  OpenAPI docs at `/docs` (not in production, unless `API_DOCS=true`).
 
 Run one app at a time with `pnpm dev:web` or `pnpm dev:api`.
 
@@ -231,6 +229,14 @@ pnpm test              # every app/package, via Turborepo
 pnpm --filter @revn/ui test        # just the design system
 pnpm --filter @revn/web test       # just the web app
 pnpm --filter @revn/api test       # just the API
+```
+
+The API's integration tests need a migrated, disposable Postgres and are
+skipped without one:
+
+```bash
+DATABASE_URL="postgresql://revn:revn@localhost:5432/revn_test" pnpm --filter @revn/db exec prisma migrate deploy
+TEST_DATABASE_URL="postgresql://revn:revn@localhost:5432/revn_test" pnpm --filter @revn/api test
 ```
 
 Linting and type-checking follow the same pattern: `pnpm lint`,

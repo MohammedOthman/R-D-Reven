@@ -8,6 +8,7 @@ const membershipFindUnique = vi.fn();
 const membershipUpsert = vi.fn();
 const recordAuditEvent = vi.fn();
 vi.mock('@revn/db', () => ({
+  Prisma: { PrismaClientKnownRequestError: class extends Error {} },
   prisma: {
     user: {
       findUnique: (...args: unknown[]) => userFindUnique(...args),

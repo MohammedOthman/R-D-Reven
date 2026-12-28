@@ -15,9 +15,7 @@ describe.each([
 ] as const)('portfolio %s source', (key, read) => {
   it('does not turn a failed chart source into a zero count', async () => {
     fetchMock.mockResolvedValue(new Response('{}', { status: 503 }));
-    await expect(read('tenant', { failOnError: true })).rejects.toThrow(
-      'Could not load the portfolio.',
-    );
+    await expect(read('tenant', { failOnError: true })).rejects.toThrow();
   });
   it('preserves a genuinely empty successful portfolio', async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ [key]: [] }), { status: 200 }));

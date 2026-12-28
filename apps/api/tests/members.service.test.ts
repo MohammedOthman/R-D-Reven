@@ -2,12 +2,25 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 
 const membershipFindFirst = vi.fn();
+// Whoever makes the change is an active Owner unless a test says otherwise.
+const membershipFindUnique = vi.fn(async () => ({ role: 'OWNER', status: 'ACTIVE' }));
 const membershipCount = vi.fn();
 const membershipUpdate = vi.fn();
 const membershipFindMany = vi.fn();
 
+const txClient = {
+  $queryRaw: vi.fn(async () => []),
+  membership: {
+    findUnique: membershipFindUnique,
+    findFirst: (...args: unknown[]) => membershipFindFirst(...args),
+    count: (...args: unknown[]) => membershipCount(...args),
+    update: (...args: unknown[]) => membershipUpdate(...args),
+  },
+};
+
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     membership: {
       findMany: (...args: unknown[]) => membershipFindMany(...args),
       findFirst: (...args: unknown[]) => membershipFindFirst(...args),
@@ -20,18 +33,25 @@ vi.mock('@revn/db', () => ({
 const { MembersService } = await import('../src/modules/identity-tenant/members/members.service');
 
 describe('MembersService.directory', () => {
-  it('returns roles for eligible assignment while excluding disabled accounts and inactive memberships', async () => {
+  it('returns everyone with a role and status, and nobody with a disabled account as active', async () => {
+    const reviewer = { id: 'r1', name: 'Reviewer', email: 'reviewer@test.example' };
+    const former = { id: 'f1', name: 'Former', email: 'former@test.example' };
+    const disabled = { id: 'd1', name: 'Disabled', email: 'disabled@test.example' };
     membershipFindMany.mockResolvedValue([
-      { role: 'REVIEWER', user: { id: 'r1', name: 'Reviewer', email: 'reviewer@test.example' } },
+      { role: 'REVIEWER', status: 'ACTIVE', user: { ...reviewer, status: 'ACTIVE' } },
+      { role: 'MANAGER', status: 'REMOVED', user: { ...former, status: 'ACTIVE' } },
+      { role: 'REVIEWER', status: 'ACTIVE', user: { ...disabled, status: 'DISABLED' } },
     ]);
     const result = await new MembersService().directory('tenant-1');
     expect(membershipFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { tenantId: 'tenant-1', status: 'ACTIVE', user: { status: 'ACTIVE' } },
+        where: { tenantId: 'tenant-1' },
       }),
     );
     expect(result).toEqual([
-      { id: 'r1', name: 'Reviewer', email: 'reviewer@test.example', role: 'REVIEWER' },
+      { ...reviewer, role: 'REVIEWER', status: 'ACTIVE' },
+      { ...former, role: 'MANAGER', status: 'REMOVED' },
+      { ...disabled, role: 'REVIEWER', status: 'SUSPENDED' },
     ]);
   });
 });

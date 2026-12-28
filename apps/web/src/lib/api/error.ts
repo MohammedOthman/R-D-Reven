@@ -7,6 +7,9 @@ export interface FieldError {
 export interface ApiErrorBody {
   code: string;
   message: string;
+  /** Stable id for this exact failure. See `useApiErrorMessage`. */
+  reason?: string;
+  params?: Record<string, string | number>;
   field_errors?: FieldError[];
   correlation_id: string;
   retryable: boolean;

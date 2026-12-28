@@ -80,14 +80,39 @@ by `src/health/`.
 - **Error shape** (`src/common/filters/http-exception.filter.ts`) — every
   thrown error is normalized to `{ code, message, field_errors?,
 correlation_id, retryable }`, matching PRD §8.3/§8.4's illustrative payload.
-  `field_errors` comes from the global `ValidationPipe`'s custom
+  `reason` and `params` (`src/common/reason.ts`) identify the exact failure so the web app can say it in Arabic: every reason has a line in `apps/web/messages/api-errors-ar/`, and `apps/web/tests/api-errors.test.ts` fails when one is missing. A `429` also carries `Retry-After`. `field_errors` comes from the global `ValidationPipe`'s custom
   `exceptionFactory` (`src/common/validation-exception-factory.ts`), which
   maps class-validator's per-property errors to `{ field, code }` pairs.
 - **Health checks** (`src/health/`) — `/health` (liveness, no dependencies)
-  and `/health/ready` (readiness, checks Postgres via a raw `SELECT 1`). Both
-  are `@Public()` — see Authentication below.
-- **OpenAPI docs** — auto-generated at `/docs` from `@nestjs/swagger`
-  decorators.
+  and `/health/ready` (readiness: Postgres answers **and** every migration
+  this build ships with has finished, since `start.sh` migrates in the
+  background). Both are `@Public()` — see Authentication below.
+- **App setup** (`src/configure-app.ts`) — plugins, CORS, validation and the
+  error filter, shared by `main.ts` and the HTTP integration tests so both run
+  the same app.
+- **Cross-site requests** (`src/common/trusted-origin.ts`) — a state-changing
+  request whose `Origin` is neither `WEB_ORIGIN` nor the host it was sent to
+  gets a `403`. `SameSite=Lax` alone does not stop a form on a sibling
+  subdomain.
+- **People in request bodies** (`src/common/tenant-checks.ts`) — call
+  `assertActiveMembers` for every user id a body accepts. The foreign key only
+  proves the user exists in some organization.
+- **Unreadable requests** (`src/common/readable-request.ts`) — one hook
+  refuses, for every route, text PostgreSQL cannot store, a query parameter
+  given twice, and a body that is not a JSON object or is nested more than 40
+  levels, all with a `400`. Ids are text columns, so an id that is not a UUID
+  matches nothing and answers `404`.
+- **Security headers** — the API sets its own in `configure-app.ts`; the web
+  app's are in `apps/web/src/lib/security-headers.ts`.
+- **Container** — `start.sh` is PID 1. On SIGTERM or SIGINT it stops the web
+  server, then the API, then any running migration, letting each finish (up to
+  `DRAIN_SECONDS`, 12). It exits 1 when either server dies or migrations give
+  up, so the platform restarts it. The image runs as `node`; only
+  `apps/web/.next` is writable.
+- **Tests** — `apps/api/tests/*.test.ts` mock Prisma.
+  `apps/api/tests/integration/` runs services and HTTP routes against a real,
+  migrated Postgres and is skipped unless `TEST_DATABASE_URL` is set. Anything that depends on a transaction, a lock or a constraint belongs there. `http-app.ts` boots the whole API; give each simulated person their own `Browser`, which also gives them their own address, so attempt limits never trip by accident.
+- **OpenAPI docs** — auto-generated at `/docs` from `@nestjs/swagger` decorators. Served outside production only, unless `API_DOCS=true`.
 
 ### Authentication (`modules/identity-tenant/auth/`)
 
@@ -100,7 +125,7 @@ one.
   `JWT_ACCESS_SECRET`), **refresh is an opaque random token** (30 days,
   SHA-256-hashed before it touches the database — `RefreshToken` in
   `packages/db/prisma/schema.prisma`), **rotated on every use** (the presented
-  refresh token is revoked whether or not rotation succeeds). Both live in
+  refresh token is revoked whether or not rotation succeeds). Every token carries the `sessionId` of the sign-in it came from, and rotation keeps it. Tabs share one cookie and can present the same token at once, so for a minute after a rotation the old token still yields a session, provided the session still has a live token. Presented later than that it is treated as stolen: the whole session ends and the log gets a warning without the token. Refresh, sign-out and password reset lock the user row, and sign-out ends the whole session. Both live in
   `httpOnly`, `SameSite=Lax` cookies (`auth.cookies.ts`) — never in
   `localStorage`, never returned in a JSON body.
 - **`JwtAuthGuard` is registered as `APP_GUARD`** in `identity-tenant.module.ts`
@@ -113,12 +138,20 @@ one.
   `src/lib/auth/session.ts`'s `getCurrentUser()` forwards the incoming
   request's cookies to the API's `/auth/me` instead, so token verification has
   exactly one implementation. `app/[locale]/(app)/layout.tsx` calls it and
-  redirects to `/sign-in` when it returns `null`; the `(auth)` pages call
-  it the other way around (redirect home if already signed in).
-- **Password reset has no real email provider yet** — `mail/mailer.service.ts`
-  logs the reset link instead of sending it (a documented placeholder, see
-  `docs/DECISIONS.md`). Resetting a password revokes every refresh token for
-  that user, so a stolen session doesn't survive the owner regaining control.
+  redirects to `/sign-in` when it returns `null`; `sign-in`, `sign-up` and `forgot-password` do the reverse. Someone signed in who opens a reset or invitation link sees who they are signed in as and can sign out to use it.
+- **Email is optional** (`mail/mailer.service.ts`). With `MAIL_API_URL`,
+  `MAIL_API_KEY` and `MAIL_FROM` set, reset and invitation emails are sent.
+  Without them, development logs each link; production logs one error at
+  startup, never logs a link, and returns an invitation's link to the person
+  inviting (`acceptUrl`). Nobody can reset a forgotten password there until
+  email is set up. Resetting a password revokes every session of that user.
+- **Attempt limits** (`auth/auth-limits.service.ts`,
+  `src/common/attempt-limiter.ts`) are held in memory and forgotten on restart.
+  Sign-in: 10 failures per email and address, 50 per email, 1,000 per address, each in 15 minutes. Reset emails: 5 per email and 100 per address per hour, silently ignored after that and counted in a store of their own, so made-up addresses cannot push out the sign-in counts. Sign-up and accept-invite: 100 per address per hour. The address
+  is the right-most public one in `X-Forwarded-For`. A second container would
+  need a shared store.
+- **Sign-in takes the same time for unknown accounts**: it checks a dummy hash
+  when there is no account.
 - **`fastify` is pinned to an exact version** to keep `@fastify/cookie`
   type-compatible with `@nestjs/platform-fastify`, and
   **`@typescript-eslint/consistent-type-imports` is off** in this app —
@@ -145,7 +178,8 @@ page load never goes through the browser's `fetch`:
   middleware writes back), and appends the new `Set-Cookie` headers to the
   response for the browser to store.
 - **Client-side calls** — `src/lib/api/client.ts`'s `apiFetch`. On a 401 from
-  anything outside `/auth/*`, it calls `/auth/refresh` once (the browser's own
+  anything outside `/auth/*`, it calls `/auth/refresh` once, shared by every
+  call that expired at the same moment (the browser's own
   cookie jar picks up the new cookies automatically via `credentials:
 'include'`) and retries the original request exactly once.
   `/auth/*` responses are excluded on purpose — a 401 from `/auth/sign-in` is
@@ -170,13 +204,12 @@ they're one PRD §10.3 boundary, not two. `role` grew from a placeholder
   user holding memberships in more than one tenant (`Membership` is a proper
   join table), but this phase's UI only handles the single-tenant path —
   there's no tenant switcher. `TenantsService.findForUser` returns the
-  earliest-created active membership; `create()` rejects a second tenant for
-  a user who already has one (`ConflictException`). Invitations (RBAC,
+  earliest-created active membership; `create()` rejects a second tenant for a user who already has one (`ConflictException`), and locks the user row first, so a double click creates one. Invitations (RBAC,
   below) are the one way a legitimate second membership _could_ exist, but
   they only cover a brand-new email — a user who already has an account
   still can't be added to a second tenant this way.
 - **Slugs are generated, not chosen** (`tenants/slugify.ts` + a
-  find-or-suffix loop in `uniqueSlug`) — ASCII-only, so a non-Latin org name
+  numbering step in `uniqueSlug`, one organization at a time under an advisory lock) — ASCII-only, so a non-Latin org name
   falls back to `organization`, `organization-2`, etc. Fine for now: nothing
   reads the slug for routing yet (no subdomain-per-tenant), it only needs to
   be a stable unique identifier.
@@ -232,11 +265,9 @@ data administration"), not as a real capability grant. See `docs/DECISIONS.md`.
   (`ACTIVE`/`SUSPENDED`/`REMOVED`), owner/admin only. `MembersService.update`
   enforces ADM-03's invariant: demoting, suspending or removing the tenant's
   _last_ active Owner is rejected (`ConflictException`) regardless of who's
-  asking — checked by counting other active Owners, not by comparing to the
-  caller.
+  asking — checked by counting other active Owners, not by comparing to the caller. Only an Owner may grant OWNER, invite an OWNER, or change an Owner's role or status (`403 identity.ownerOnly`); the caller's role is read again under the organization lock. `GET members/directory` returns everyone who is or was a member, with `status`, so records keep naming people who have left.
 - **Invitations** (`invitations/`) implement ADM-02 for exactly one path: a
-  brand-new email with no existing `User`. Inviting an email that already
-  has an account is rejected — merging an invitation into an existing
+  brand-new email with no existing `User`. Inviting someone who was removed from this organization, and is not active in another, brings them back at once with the new role (`restored`). Any other email that already has an account is rejected — merging an invitation into an existing
   account is out of scope for this phase. The accept flow
   (`AuthService.acceptInvitation`) creates the `User`, the `Membership`
   (with the invited role) and marks the invitation accepted in one
@@ -256,8 +287,7 @@ data administration"), not as a real capability grant. See `docs/DECISIONS.md`.
   directly, via the same role check the page uses to decide whether to
   render `<ForbiddenState>` instead of the real content
   (`app/[locale]/(app)/administration/page.tsx`). The Administration page's
-  mutations (`AdministrationContent.tsx`) call the API then `router.refresh()`
-  on success rather than maintaining separate client-side mirrored state —
+  mutations (`AdministrationContent.tsx`) call the API then `useRefresh()` on success (it keeps the page's buttons busy until the new data has arrived) rather than maintaining separate client-side mirrored state —
   the Server Component re-fetches fresh data from the API on every refresh,
   so there's exactly one source of truth for what's rendered.
 - **Two real bugs live only in `docs/DECISIONS.md`, not fixed by any
@@ -428,8 +458,7 @@ Partnership until it's explicitly committed.
 - **Dedup runs at mapping time, not commit time**, so the preview the user
   reviews is the actual disposition that will be committed:
   `ImportsService`'s `evaluateRows` checks each row's normalized legal name
-  against existing partners and every earlier row in the same file (exact
-  match → `UPDATE`; in-batch repeat → `SKIP`), then a mapped domain against
+  against existing partners and every earlier row in the same file (exact match → `UPDATE`; in-batch repeat → `SKIP`; case and repeated spaces are ignored, as they are for Partner itself, and a row longer than the manual form allows is `REJECT`), then a mapped domain against
   existing partners' domains (`SKIP`, "probable duplicate"); no match →
   `CREATE`. See `docs/DECISIONS.md` for why this is the right amount of
   "explainable match reasons" (IMP-05) without a fuzzy-matching engine.
@@ -438,10 +467,14 @@ Partnership until it's explicitly committed.
   pair is written in its own `prisma.$transaction` (atomic for that one
   row); a row that fails at commit (e.g. a same-batch race) is recorded as
   `REJECT` with a reason rather than failing the whole batch. `UPDATE` rows
-  patch the matched existing Partner directly, no Partnership involved.
+  patch the matched Partner, and
+  fill its Partnership's motion, objective, cadence, owner and sponsor, starting one at Prospect when there is none (the stage never changes). They write only what the file supplies: an unmapped column or an empty cell leaves the existing value alone. Each update is audited.
 - **Idempotency (T-003) comes from the batch's own state**: `commit` checks
   `status === 'COMMITTED'` first and, if so, returns the existing result
   immediately — no reprocessing, no `Idempotency-Key` cache infrastructure.
+  Below that, each row is claimed (`committedAt`) in the same transaction that
+  writes its partner, so two commits at once, or a retry after a crash, apply
+  every row exactly once. Totals are counted from the rows.
   See `docs/DECISIONS.md`.
 - **A committed row starts its Partnership at Prospect — never Active.**
   Activation is the separate, already-built manual flow (the "Relationship"
@@ -551,13 +584,20 @@ usable from either parent).
   Completing successfully requires `nextReviewAt` and propagates it onto
   the parent Partnership's own `nextReviewAt` field in the same
   `$transaction` — the concrete mechanism behind "next cadence handling."
+- **Finished records are closed, and the check cannot be raced.** A `COMPLETED`
+  or `CANCELLED` initiative refuses every edit, new milestones and actions, and
+  milestone changes; actions left open can still be worked. A `COMPLETED`
+  review refuses edits, decisions and actions. Adding a child
+  (`execution/parents.ts`) locks the parent row first; completion updates that
+  same row and only then counts what is still open. Lock order: initiative,
+  review, partnership, then children; an outcome before its evidence and
+  contributions.
 - **Decision's approval workflow is DEC-02/INV-004 implemented literally**:
   `requiresApproval` gates whether a decision starts `RECORDED` (terminal)
   or `PENDING_APPROVAL`; only `APPROVE_ROLES` (`OWNER`, `EXECUTIVE` — Admin
   is deliberately excluded, since its own matrix cell is "Configure," not
   "Approve," unlike every other module where Admin is bundled with Owner)
-  can move a pending decision to `APPROVED`/`REJECTED`, and never its own
-  creator, checked before the role check even runs. The single flat
+  can move a pending decision to `APPROVED`/`REJECTED`, and never anyone who wrote it: `contentEditorIds` holds the creator and everyone who has edited the content since. That is checked before the role check even runs. The single flat
   `PATCH /tenants/:tenantId/decisions/:decisionId` route is reachable by the
   union of "draft/record" and "approve" roles; `DecisionsService.update`
   itself enforces the finer-grained split a route-level guard can't express
@@ -609,37 +649,28 @@ VERIFICATION_REQUIRED]`, and the one added recovery move —
   evidence and have the manager resubmit it. `VERIFIED`/`REJECTED` are
   terminal; `SUPERSEDED` is a real enum value with no transition reaching
   it yet (OUT-04, P1, deferred — same treatment as `ReviewStage.REOPENED`).
-- **Verification's separation-of-duties gate mirrors Decision's DEC-02
-  pattern exactly**: `OutcomesService.update` checks `current.createdById
-!== actingUserId` before the role/assignment check, for all three
-  verifier decisions (Verify/Reject/Request more evidence) — never the
-  outcome's own creator, satisfying T-010. For a `REVIEWER` specifically,
-  it further checks `current.verifierId === actingUserId` (the "Verify if
-  assigned" capability from §2.3's own matrix cell); `OWNER`/`ADMIN` bypass
-  that assignment check, matching "Admin" beating a narrower role's gate
-  everywhere else in this codebase. Verified live end-to-end with two real
-  accounts — the outcome's creator (an Owner) correctly has no
-  verify/reject/request-more-evidence buttons rendered once a _different_
-  member is assigned as verifier, and a direct API call from the creator's
-  own session still gets a 403 regardless of role.
-- **File evidence uses local disk, not real object storage.**
-  `EVIDENCE_STORAGE_ROOT` (`apps/api/src/modules/evidence-outcomes/
-evidence-outcomes.constants.ts`) resolves to `apps/api/var/
-evidence-storage/<tenantId>/<storageKey>` (gitignored) — `Evidence` never
-  stores binary content in the database, only the storage pointer plus a
-  server-computed SHA-256 checksum, honoring the PRD's "files live in
-  object storage" principle at the schema level while substituting local
-  disk for a real object-storage service, the same proportionate stand-in
-  local Postgres already is elsewhere. Evidence creation
-  (`POST .../evidence`) and file upload (`POST .../evidence/:id/file`) are
-  two separate requests rather than one mixed multipart-plus-JSON request —
-  `@fastify/multipart`'s `request.file()` doesn't reliably capture
-  companion fields, so the second request mirrors CSV Import's own
-  file-only upload shape instead. EVD-04's version/replacement chain
+- **Nobody behind an outcome may verify it.** `peopleBehindOutcome`
+  (`outcome-proof.ts`) collects `contentEditorIds`, the submitter, and everyone
+  who created, uploaded, replaced, edited or is credited with its evidence or
+  contributions. The same set decides who can be assigned as verifier and who
+  can decide, so nobody is assigned who would then be refused. A `REVIEWER`
+  must also be the assigned verifier; `OWNER` and `ADMIN` need no assignment.
+  `verifiedById` and `verifiedAt` name who did it, not who was asked.
+- **Proof is frozen while an outcome is with its verifier and after the
+  decision.** Evidence and contributions tied to an outcome change only while
+  it is `DRAFT` or `VERIFICATION_REQUIRED` (otherwise 422
+  `evidence.outcomeLocked`). Each change locks the outcome row and raises its
+  version, so an answer based on an older page gets a 409.
+- **File bytes live in the `evidence_files` table**, not on disk and not in
+  object storage; `Evidence` holds the pointer, size, type and a
+  server-computed SHA-256 checksum, written in the same transaction. See
+  docs/DECISIONS.md for why. Evidence creation (`POST .../evidence`) and file
+  upload (`POST .../evidence/:id/file`) are two requests rather than one mixed
+  multipart-plus-JSON request, because `@fastify/multipart`'s `request.file()`
+  doesn't reliably capture companion fields. EVD-04's replacement chain
   (`Evidence.replacesEvidenceId`, a `@unique` self-relation) is a
-  `POST .../evidence/:id/replace` that creates a new row rather than
-  mutating the original — the prior file and record stay untouched on disk
-  and in the database.
+  `POST .../evidence/:id/replace` that creates a new row; the earlier file and
+  record stay untouched.
 - **Web**: `Evidence & Outcomes` is a real top-level nav surface (Table 10)
   at `/evidence-outcomes`, listing every Outcome across the tenant; each
   row opens `/evidence-outcomes/[outcomeId]`, a workspace with the claimed
@@ -757,39 +788,38 @@ because they answer different questions, and a company can be both.
   `AccountSimilarityEdge` is a derived read model owned by
   `intelligence`; it stores each edge's component scores and evidence, so
   the UI can always explain a connection (PRD §1.4's "no black-box
-  recommendations"). There is no graph database. A newly added account is
-  connected on the graph's next read (or by an explicit rebuild), so the
-  portfolio write path never calls into the read model.
+  recommendations"). There is no graph database. An account that is new, edited or restored is newer than any connection stored for it, which is how the graph knows to compare it again on its next read, so the portfolio write path never calls into the read model.
 - **Scoring.** `coupling.ts` implements IDF-weighted bibliographic
   coupling over tools and topics, Jaccard over NAICS codes, and the
   co-listing signal (a shared list only counts when it does not contain
   every account). Weights are the documented 0.40 / 0.35 / 0.15 / 0.10.
-  `graph.ts` adds top-k sparsification (k = 3), greedy-modularity
+  Only pairs that share a feature are scored (an index from feature to accounts); a feature every account has weighs nothing and is skipped. The result is identical to scoring every pair. `graph.ts` adds top-k sparsification (k = 3), greedy-modularity
   communities (Louvain's local-moving phase — plain label propagation
-  collapses a connected graph into one group), weighted PageRank and a
-  deterministic grouped layout. Every derived result carries `calculationVersion`, weights and
+  collapses a connected graph into one group), weighted PageRank; `layout.ts` adds a deterministic layout that keeps circles apart by drawn size and returns the map's `world` size and each node's `radius`, so API and canvas share one contract. Long calculations are generators that pause (`steps.ts`), so they hold the event loop for a few tens of milliseconds at most. Every derived result carries `calculationVersion`, weights and
   `refreshedAt`.
-- **Stored vs. computed.** The graph route serves stored edges when they
-  exist; otherwise it computes them from account features and sparsifies
-  on read (tenant-sized datasets only). `POST .../ecosystem/rebuild`
-  recomputes and replaces the stored edges for Owner/Admin.
-- **The pilot seed.** `example-data.ts` transcribes the 13 accounts and
-  the 31 documented edges from `ACCOUNT_GRAPH.md`. The source published
-  account-level results, not each account's full feature list, so the
-  seed stores the documented edges verbatim with
-  `calculationVersion = seed/account-graph/2026-11`. It is available only
-  when `PILOT_AUTO_LOGIN=true` or outside production
-  (`POST .../ecosystem/seed-example`), and it is idempotent. The
-  authenticated production app never exposes it.
+- **Stored vs. computed.** The finished map is stored in
+  `EcosystemGraphSnapshot` under a fingerprint of the accounts and edges it was
+  built from. Reads serve it while the fingerprint matches; otherwise the first
+  reader draws it and simultaneous readers wait for the same result. Opening
+  one company never draws the map. `POST .../ecosystem/rebuild` recomputes and
+  replaces the stored edges for Owner/Admin. Stored edges from another
+  `calculationVersion` are ignored and computed afresh.
+- **Editing.** `PATCH .../ecosystem/accounts/:id` takes `{version, ...fields}`
+  (null clears) and/or `{status}`, audited as `account_updated`,
+  `account_archived` and `account_restored`. Archiving sets `normalizedDomain`
+  to null and keeps `domains`, so restoring can take the domain back or answer
+  409 `ecosystem.restoreDomainTaken`. `GET .../ecosystem/archived-accounts`
+  lists what can be restored.
+- **The pilot seed.** `example-data.ts` holds 13 example companies with
+  illustrative tools, topics, NAICS codes and lists. Their connections are
+  computed with the normal formula, so Refresh map changes nothing. Available
+  only when `PILOT_AUTO_LOGIN=true` or outside production, and idempotent.
 - **RBAC.** Read follows "Portfolio read" (Owner/Admin/Executive/Manager/
-  Reviewer; Guest excluded). Manual account creation is
-  Owner/Admin/Manager; seeding and rebuild are Owner/Admin. No cross-tenant
+  Reviewer; Guest excluded). Creating, editing, archiving and restoring accounts is Owner/Admin/Manager; seeding and rebuild are Owner/Admin. No cross-tenant
   matching, sharing or benchmarking: that is the §18 "Later" scope, not
   this feature.
-- **Web.** `/ecosystem` renders an SVG map (cluster halos, node size by
-  headcount, edge width by score, pan/zoom, hover/selection), a
-  plain-language evidence panel, group filters, and a table equivalent
-  for keyboard and screen-reader users. `/ecosystem/accounts/[id]` is the
+- **Web.** `/ecosystem` renders an SVG map (cluster halos, node size by headcount, edge width by score, pan/zoom, hover/selection). Names are a fixed size on screen and hidden by importance when crowded; the map is one tab stop with arrow keys; one finger scrolls the page, two fingers move and zoom the map. Beside it are a
+  plain-language evidence panel, group filters, and a table with an equal button in every row. `/ecosystem/accounts/[id]` is the
   shareable detail page. The copy standard lives in `docs/COPY.md`; the
   UI never exposes IDF, cosine, PageRank or "node".
 - **Not built yet:** CSV import (Apollo-shaped), contacts/personas, and the
@@ -846,16 +876,17 @@ before this section was written; see docs/DECISIONS.md).
 
 - **`Agreement` carries Table 13's own 7-state chain**
   (`CAPTURED → IN_REVIEW → EFFECTIVE → AMENDED → SUSPENDED → EXPIRED →
-  TERMINATED`), enforced the same documented-deviation way every prior
+TERMINATED`), enforced the same documented-deviation way every prior
   state machine in this codebase is (`VALID_TRANSITIONS` in
   `agreements.service.ts`, `SUSPENDED → EFFECTIVE` the one added recovery
   move). **`EFFECTIVE` and `AMENDED` are not settable through the
   `Agreement`'s own `PATCH`** — `UpdateAgreementDto`'s `SETTABLE_STATUSES`
-  excludes them on purpose. They are exclusively the automatic side effect
-  of approving an `AgreementVersion`, applied via
-  `prisma.$transaction([...])` combining the version update and the
-  parent's status update atomically — a new pattern (one entity's
-  action-side-effect drives a *different* entity's own state machine),
+  leaves out `AMENDED`, and accepts `EFFECTIVE` only to lift a suspension.
+  Otherwise they are the automatic side effect
+  of approving an `AgreementVersion`, applied in one transaction that first
+  claims the parent at the version just read, then checks for overlaps, so
+  simultaneous approvals and status changes cannot both succeed — a new pattern (one entity's
+  action-side-effect drives a _different_ entity's own state machine),
   though it rhymes with Review's own snapshot-capture and Partnership's
   `nextReviewAt` propagation.
 - **`CommercialRule` has no parent-level state machine of its own** — Table
@@ -871,19 +902,21 @@ before this section was written; see docs/DECISIONS.md).
   `CommercialRulesController` use `WRITE_ROLES` for the parent and a
   `WRITE_OR_APPROVE_ROLES` union on the nested version routes (the same
   union-then-narrow-in-service shape `DecisionsController` established),
-  with the service itself checking `approvalStatus === 'APPROVED'` against
-  `APPROVE_ROLES` vs. everything else against `WRITE_ROLES`.
+  with `commercial-governance/version-approval.ts` deciding, for both kinds of version, who may edit and who may approve. Nobody approves their own drafting: everyone in a version's `contentEditorIds` is refused, unless no other active Owner, Admin or Reviewer exists; the audit event then records `soleApprover: true`. Running a rule test is not an edit.
 - **INV-002 immutability**: editing an `AgreementVersion`/
   `CommercialRuleVersion`'s content is blocked once `approvalStatus ===
-  'APPROVED'` — "create a new version instead," the same preserve-don't-
-  overwrite discipline as Evidence's EVD-04 replacement chain.
+'APPROVED'` — "create a new version instead," the same preserve-don't-
+  overwrite discipline as Evidence's EVD-04 replacement chain. An approval
+  cannot carry content changes either: the approver signs off what was
+  drafted. A new definition drops earlier test results, and an approved
+  version cannot be re-tested.
 - **AGR-02/RULE-03's overlap-prevention invariant** ("overlapping effective
   versions blocked") is enforced at **approval time, not creation time** —
   a new shared helper, `rangesOverlap()` in
   `modules/commercial-governance/date-range.ts`, compares the candidate
   `[effectiveFrom, effectiveTo]` range against every other **approved**
   sibling of the same parent (a still-draft sibling can freely overlap; two
-  approved ones never can). A `null` `effectiveTo` is open-ended.
+  approved ones never can). A `null` `effectiveTo` is open-ended. Approving a version that starts later ends the open-ended one the day before, in the same transaction, audited as `agreement_version_closed` / `commercial_rule_version_closed`. Any other overlap is refused. Version numbers are allocated under a lock on the parent row.
 - **RULE-01/04's safe, explainable rule DSL** —
   `modules/commercial-governance/commercial-rules/rule-engine.ts` is a
   small, fixed, non-Turing-complete evaluator, deliberately not arbitrary
@@ -912,7 +945,7 @@ before this section was written; see docs/DECISIONS.md).
   available transitions, and a version list with inline edit/approve
   actions) — the nav item's real `href`, replacing the Phase-0
   `comingLater` placeholder. Commercial Rules gets its own `/agreements/
-  rules` list and `/agreements/rules/[id]` workspace (a header-button link
+rules` list and `/agreements/rules/[id]` workspace (a header-button link
   from Agreements, not a second nav item, since Table 10/§3.1 name only one
   "Agreements" surface and Commercial Rule is tenant-wide, not
   partnership-nested) — its version dialog is a small condition-row builder
@@ -958,6 +991,33 @@ exactly one group, and that group is what decides who's allowed to see it:
   `src/components/CenteredCardLayout.tsx` (wordmark + card + locale
   switcher) — it has no opinion about who's allowed to be there; each route
   group's own `layout.tsx` supplies that.
+
+### Shared conventions
+
+- **Every page is rendered per request**, because `proxy.ts` gives each view a
+  nonce for its Content Security Policy: only scripts Next rendered can run. A
+  page that becomes static would lose its scripts. Keep it dynamic, or give it
+  the fallback policy in `next.config.ts`.
+- **Titles**: every page exports `generateMetadata` and calls
+  `workspaceMetadata(params, 'namespace.key')`, giving "Page · Reven".
+- **Errors**: `useApiErrorMessage()` turns whatever a request threw into one
+  sentence in the reader's language, and `FormError` announces it.
+- **Final steps ask first** (`ConfirmDialog`), and a button the API would
+  refuse is hidden with one line saying why. The API has the last word.
+- **Dates**: `useWorkspaceDay()` for calendar days (due, target, effective,
+  scheduled, observed, next review), which are stored as midnight UTC;
+  `useWorkspaceDate()` for moments, shown in the organization's time zone.
+- **Buttons that open a dialog** use `DialogOpener`: while the page refreshes
+  they ignore clicks but keep focus, because focus returns to them.
+- **Mixed-direction text**: wrap names people typed in `<bdi>`, or `UserText`
+  when they may be cut. Otherwise an English name splits the date beside it on
+  Arabic pages.
+- **`packages/ui` holds no copy of its own.** `UiLabelsProvider` supplies every
+  word it shows or announces, `src/components/LocalizedUi.tsx` fills it from
+  `common.*`, and a label passed as a prop wins.
+- **Unknown addresses** fall to `[...rest]`, which shows
+  `[locale]/not-found.tsx`; a missing record shows `(app)/not-found.tsx` inside
+  the shell; `app/not-found.tsx` covers addresses with no language.
 
 ### `AppShell` (`src/components/AppShell.tsx`)
 

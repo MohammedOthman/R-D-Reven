@@ -22,7 +22,10 @@ class FakePrismaClientKnownRequestError extends Error {
 
 const txClient = {
   initiative: { update: (...args: unknown[]) => initiativeUpdate(...args) },
-  action: { updateMany: (...args: unknown[]) => actionUpdateMany(...args) },
+  action: {
+    count: (...args: unknown[]) => actionCount(...args),
+    updateMany: (...args: unknown[]) => actionUpdateMany(...args),
+  },
 };
 
 vi.mock('@revn/db', () => ({
@@ -147,6 +150,48 @@ describe('InitiativesService.update — stage transitions', () => {
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
+  it.each([{}, { type: ' ', target: '' }, { unit: 'SAR' }])(
+    'does not count %j as a success measure',
+    async (successMeasure) => {
+      initiativeFindFirst.mockResolvedValue(initiative({ stage: 'APPROVED', successMeasure }));
+      await expect(
+        new InitiativesService().update(
+          'tenant-1',
+          'init-1',
+          { version: 1, stage: 'ACTIVE' },
+          'user-1',
+        ),
+      ).rejects.toMatchObject({ response: { reason: 'execution.successMeasureRequired' } });
+    },
+  );
+
+  it.each(['COMPLETED', 'CANCELLED'])('refuses any change to a %s initiative', async (stage) => {
+    initiativeFindFirst.mockResolvedValue(initiative({ stage }));
+    await expect(
+      new InitiativesService().update(
+        'tenant-1',
+        'init-1',
+        { version: 1, health: 'HEALTHY' },
+        'user-1',
+      ),
+    ).rejects.toMatchObject({ response: { reason: 'execution.initiativeClosed' } });
+    expect(initiativeUpdate).not.toHaveBeenCalled();
+  });
+
+  it('checks the order of dates against the one already saved', async () => {
+    initiativeFindFirst.mockResolvedValue(initiative({ startDate: new Date('2027-03-01') }));
+    initiativeUpdate.mockResolvedValue(initiative());
+    const save = (targetDate: string | null) =>
+      new InitiativesService().update('tenant-1', 'init-1', { version: 1, targetDate }, 'user-1');
+
+    await expect(save('2027-02-28')).rejects.toMatchObject({
+      response: { reason: 'execution.startAfterTarget' },
+    });
+    await save('2027-03-01');
+    await save(null);
+    expect(initiativeUpdate).toHaveBeenCalledTimes(2);
+  });
+
   it('allows Approved -> Active once a success measure is set', async () => {
     initiativeFindFirst.mockResolvedValue(initiative({ stage: 'APPROVED' }));
     initiativeUpdate.mockResolvedValue(initiative({ stage: 'ACTIVE' }));
@@ -220,7 +265,9 @@ describe('InitiativesService.update — stage transitions', () => {
         'user-1',
       ),
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
-    expect(initiativeUpdate).not.toHaveBeenCalled();
+    // The initiative write rolls back with the transaction (covered against
+    // Postgres in integration/execution.test.ts); nothing may be cancelled.
+    expect(actionUpdateMany).not.toHaveBeenCalled();
   });
 
   it('allows completion with a blocked action when an override reason is documented', async () => {
@@ -313,7 +360,9 @@ describe('InitiativesService.exportCsv — RPT-02 / T-022', () => {
 
     expect(recordCount).toBe(1);
     const lines = csv.split('\n');
-    expect(lines[0]).toBe('Partner,Objective,Stage,Health,Owner,Start Date,Target Date,Created At');
+    expect(lines[0]).toBe(
+      '\ufeffPartner,Objective,Stage,Health,Owner,Start Date,Target Date,Created At',
+    );
     expect(lines[1]).toBe(
       'Globex,Grow APAC pipeline,ACTIVE,HEALTHY,RBAC Owner,2026-01-01T00:00:00.000Z,2026-06-01T00:00:00.000Z,2026-01-01T00:00:00.000Z',
     );

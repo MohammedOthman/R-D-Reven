@@ -1,5 +1,6 @@
-import { IsArray, IsDateString, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsArray, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 
 export class CreateReviewDto {
   @ApiProperty()
@@ -7,7 +8,7 @@ export class CreateReviewDto {
   partnershipId!: string;
 
   @ApiProperty()
-  @IsDateString()
+  @IsRealDate()
   scheduledFor!: string;
 
   @ApiPropertyOptional()
@@ -22,7 +23,7 @@ export class CreateReviewDto {
   ownerId?: string;
 
   @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
+  @IsOmittable()
   @IsArray()
   @IsUUID(undefined, { each: true })
   participantUserIds?: string[];

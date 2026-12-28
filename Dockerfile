@@ -19,8 +19,12 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
 RUN export DATABASE_URL=postgresql://build:build@localhost:5432/build \
   && cd packages/db && npx prisma generate \
   && cd /app/apps/api && pnpm build \
-  && cd /app/apps/web && pnpm build
+  && cd /app/apps/web && pnpm build \
+  && chown -R node:node .next
 
 ENV NODE_ENV=production API_PORT=4000 PORT=3000
 EXPOSE 3000
+# Code, dependencies and the schema engine stay owned by root, so the running
+# app cannot change them. It writes only to Next's cache, chowned above.
+USER node
 CMD ["bash", "/app/start.sh"]

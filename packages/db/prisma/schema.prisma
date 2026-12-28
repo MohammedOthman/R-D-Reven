@@ -219,6 +219,8 @@ model User {
   evidenceCreated                Evidence[]              @relation("EvidenceCreatedBy")
   evidenceUpdated                Evidence[]              @relation("EvidenceUpdatedBy")
   outcomesVerified               Outcome[]               @relation("OutcomeVerifier")
+  outcomesSubmitted              Outcome[]               @relation("OutcomeSubmittedBy")
+  outcomesVerifiedBy             Outcome[]               @relation("OutcomeVerifiedBy")
   outcomesCreated                Outcome[]               @relation("OutcomeCreatedBy")
   outcomesUpdated                Outcome[]               @relation("OutcomeUpdatedBy")
   auditEvents                    AuditEvent[]
@@ -261,6 +263,8 @@ model Tenant {
   accounts               Account[]
   accountSimilarityEdges AccountSimilarityEdge[]
   accountPartnerLinks    AccountPartnerLink[]
+
+  ecosystemGraphSnapshot EcosystemGraphSnapshot?
 
   @@map("tenants")
 }
@@ -445,7 +449,6 @@ enum AccountSource {
  * partner already works with. Partner is the company you have a governed
  * relationship with; Account is the company you sell into. The same company
  * can be both, which is what AccountPartnerLink records.
- *
  * Not a PRD §4.2 entity: this is the Ecosystem feature's own source table,
  * built after the v1 roadmap. PRD §4.1 data rules still apply (tenant,
  * audit columns, version, lifecycle status).
@@ -509,8 +512,24 @@ model AccountSimilarityEdge {
   refreshedAt        DateTime @default(now())
 
   @@unique([tenantId, sourceAccountId, targetAccountId])
+  @@index([sourceAccountId])
+  @@index([targetAccountId])
   @@index([tenantId])
   @@map("account_similarity_edges")
+}
+
+/// The finished map (positions, groups, connections) for one organization.
+/// Laying it out is the expensive part and used to run on every read. The
+/// fingerprint covers the accounts and edges it was built from; a mismatch
+/// means build it again.
+model EcosystemGraphSnapshot {
+  tenantId    String   @id
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  fingerprint String
+  graph       Json
+  computedAt  DateTime @default(now())
+
+  @@map("ecosystem_graph_snapshots")
 }
 
 /**
@@ -596,6 +615,9 @@ model ImportRow {
   disposition      ImportRowDisposition @default(PENDING)
   matchReason      String?
   rejectReason     String?
+  /// Same reason as `matchReason`/`rejectReason`, as an id the web app can translate.
+  reasonCode   String?
+  reasonParams Json?
   // Plain reference ids, not Prisma relations — see the migration note above.
   matchedPartnerId String?
   // User override for a SKIP row: import it anyway despite the probable-duplicate flag.
@@ -883,6 +905,10 @@ model Decision {
   approvalNote     String?
   decidedAt        DateTime?
 
+  /// Everyone who has written this record's content. An approver must not be
+  /// among them: `createdById` alone misses whoever rewrote it afterwards.
+  contentEditorIds String[] @default([])
+
   version     Int      @default(1)
   createdAt   DateTime @default(now())
   createdById String
@@ -1062,9 +1088,18 @@ model Outcome {
   verifierId          String?
   verifier            User?     @relation("OutcomeVerifier", fields: [verifierId], references: [id])
   submittedAt         DateTime?
+  submittedById       String?
+  submittedBy         User?     @relation("OutcomeSubmittedBy", fields: [submittedById], references: [id])
+  /// Who actually verified it. `verifierId` is only who was asked to.
+  verifiedById        String?
+  verifiedBy          User?     @relation("OutcomeVerifiedBy", fields: [verifiedById], references: [id])
   verifiedAt          DateTime?
   verifierDisposition String?
   rejectionReason     String?
+
+  /// Everyone who has written this record's content. An approver must not be
+  /// among them: `createdById` alone misses whoever rewrote it afterwards.
+  contentEditorIds String[] @default([])
 
   version     Int      @default(1)
   createdAt   DateTime @default(now())
@@ -1092,11 +1127,15 @@ model RefreshToken {
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   tokenHash String    @unique
+  /// Shared by every token one sign-in rotates through, so ending a session,
+  /// or finding it stolen, ends all of them.
+  sessionId String    @default(dbgenerated("(gen_random_uuid())::text"))
   expiresAt DateTime
   createdAt DateTime  @default(now())
   revokedAt DateTime?
 
   @@index([userId])
+  @@index([sessionId])
   @@map("refresh_tokens")
 }
 
@@ -1252,6 +1291,10 @@ model AgreementVersion {
   approvedBy     User?          @relation("AgreementVersionApprovedBy", fields: [approvedById], references: [id])
   approvedAt     DateTime?
 
+  /// Everyone who has written this record's content. An approver must not be
+  /// among them: `createdById` alone misses whoever rewrote it afterwards.
+  contentEditorIds String[] @default([])
+
   version     Int      @default(1)
   createdAt   DateTime @default(now())
   createdById String
@@ -1260,8 +1303,8 @@ model AgreementVersion {
   updatedById String
   updatedBy   User     @relation("AgreementVersionUpdatedBy", fields: [updatedById], references: [id])
 
+  @@unique([agreementId, versionNumber])
   @@index([tenantId])
-  @@index([agreementId])
   @@map("agreement_versions")
 }
 
@@ -1331,6 +1374,10 @@ model CommercialRuleVersion {
   // docs/DECISIONS.md as a scope simplification, not a silent gap.
   testResults Json?
 
+  /// Everyone who has written this record's content. An approver must not be
+  /// among them: `createdById` alone misses whoever rewrote it afterwards.
+  contentEditorIds String[] @default([])
+
   version     Int      @default(1)
   createdAt   DateTime @default(now())
   createdById String
@@ -1339,7 +1386,7 @@ model CommercialRuleVersion {
   updatedById String
   updatedBy   User     @relation("CommercialRuleVersionUpdatedBy", fields: [updatedById], references: [id])
 
+  @@unique([commercialRuleId, versionNumber])
   @@index([tenantId])
-  @@index([commercialRuleId])
   @@map("commercial_rule_versions")
 }

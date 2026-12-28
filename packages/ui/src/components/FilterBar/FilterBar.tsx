@@ -21,7 +21,7 @@ export function FilterBar({ search, filters, actions, className }: FilterBarProp
         {search && <div className="w-full sm:max-w-xs">{search}</div>}
         {filters && <div className="flex flex-wrap items-center gap-2">{filters}</div>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{actions}</div>}
     </div>
   );
 }

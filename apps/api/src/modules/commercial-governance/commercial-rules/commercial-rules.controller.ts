@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CommercialRulesService } from './commercial-rules.service';
 import { CreateCommercialRuleDto } from './dto/create-commercial-rule.dto';
@@ -58,7 +68,12 @@ export class CommercialRulesController {
     @Body() dto: UpdateCommercialRuleDto,
     @CurrentUser() claims: JwtPayload,
   ) {
-    const commercialRule = await this.commercialRulesService.update(tenantId, ruleId, dto, claims.sub);
+    const commercialRule = await this.commercialRulesService.update(
+      tenantId,
+      ruleId,
+      dto,
+      claims.sub,
+    );
     return { commercialRule };
   }
 }

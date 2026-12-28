@@ -34,6 +34,10 @@ export function formatWorkspaceDate(
   }
 }
 
+export function useWorkspaceTimezone(): string {
+  return useContext(TimezoneContext);
+}
+
 export function useWorkspaceDate() {
   const locale = useLocale();
   const timezone = useContext(TimezoneContext);
@@ -41,6 +45,17 @@ export function useWorkspaceDate() {
     (value: string, withTime = false) => formatWorkspaceDate(value, locale, timezone, withTime),
     [locale, timezone],
   );
+}
+
+/**
+ * For fields that hold a calendar day rather than a moment: due, target,
+ * effective, scheduled, observed and next-review dates. They are stored as
+ * midnight UTC, so in a zone west of UTC `useWorkspaceDate` would show the
+ * day before.
+ */
+export function useWorkspaceDay() {
+  const locale = useLocale();
+  return useCallback((value: string) => formatWorkspaceDate(value, locale, 'UTC'), [locale]);
 }
 
 export function WorkspaceDate({ value, withTime = false }: { value: string; withTime?: boolean }) {

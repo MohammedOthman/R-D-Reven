@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -12,10 +11,17 @@ import {
   type Agreement,
   type AgreementStatus,
   type AgreementVersion,
-  type MembershipRole,
 } from '@revn/db';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
-import { rangesOverlap } from '../date-range';
+import { inWords } from '../../../common/plain-words';
+import { withReason } from '../../../common/reason';
+import { assertValidRange, closeOpenEnded } from '../date-range';
+import {
+  assertIndependentApprover,
+  assertMayChangeVersion,
+  versionChanged,
+  withEditor,
+} from '../version-approval';
 
 export interface CreateAgreementInput {
   partnershipId: string;
@@ -25,8 +31,8 @@ export interface CreateAgreementInput {
 export interface UpdateAgreementInput {
   version: number;
   status?: 'IN_REVIEW' | 'CAPTURED' | 'SUSPENDED' | 'EFFECTIVE' | 'EXPIRED' | 'TERMINATED';
-  transitionReason?: string;
-  sourceRef?: string;
+  transitionReason?: string | null;
+  sourceRef?: string | null;
 }
 
 export interface CreateAgreementVersionInput {
@@ -39,9 +45,9 @@ export interface CreateAgreementVersionInput {
 export interface UpdateAgreementVersionInput {
   version: number;
   approvalStatus?: 'APPROVED';
-  terms?: string;
+  terms?: string | null;
   effectiveFrom?: string;
-  effectiveTo?: string;
+  effectiveTo?: string | null;
 }
 
 /**
@@ -68,15 +74,17 @@ const VALID_TRANSITIONS: Record<AgreementStatus, AgreementStatus[]> = {
 // not before review has started, not after the agreement has exited.
 const APPROVABLE_AGREEMENT_STATUSES: AgreementStatus[] = ['IN_REVIEW', 'EFFECTIVE', 'AMENDED'];
 
-// §2.3's "Agreements/rules" row: Admin=Admin (full), Executive=Read,
-// Manager=Metadata (drafts, edits, never approves), Reviewer=Review/approve
-// (the "Legal Reviewer" persona) — approval authority sits with Reviewer
-// here, unlike Decisions (Owner/Executive) or Outcomes (Owner/Admin/
-// Reviewer-if-assigned). Both roles reach the same PATCH route (mirrors
-// DecisionsController's WRITE_OR_APPROVE union); this service enforces
-// which of the two a given request may actually do.
-const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
-const APPROVE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'REVIEWER'];
+/** A Reviewer approves versions but cannot open initiatives, so the version says what it is linked to. */
+const WITH_INITIATIVE = {
+  initiative: { select: { id: true, objective: true } },
+} satisfies Prisma.AgreementVersionInclude;
+
+type AgreementVersionWithInitiative = Prisma.AgreementVersionGetPayload<{
+  include: typeof WITH_INITIATIVE;
+}>;
+
+const agreementNotFound = () =>
+  new NotFoundException(withReason('commercial.agreementNotFound', 'Agreement not found.'));
 
 function nextStatusAfterApproval(current: AgreementStatus): AgreementStatus {
   return current === 'IN_REVIEW' ? 'EFFECTIVE' : 'AMENDED';
@@ -96,10 +104,10 @@ export class AgreementsService {
   async get(tenantId: string, agreementId: string) {
     const agreement = await prisma.agreement.findFirst({
       where: { id: agreementId, tenantId },
-      include: { versions: { orderBy: { versionNumber: 'desc' } } },
+      include: { versions: { orderBy: { versionNumber: 'desc' }, include: WITH_INITIATIVE } },
     });
     if (!agreement) {
-      throw new NotFoundException('Agreement not found.');
+      throw agreementNotFound();
     }
     return agreement;
   }
@@ -107,18 +115,24 @@ export class AgreementsService {
   private async getPlain(tenantId: string, agreementId: string): Promise<Agreement> {
     const agreement = await prisma.agreement.findFirst({ where: { id: agreementId, tenantId } });
     if (!agreement) {
-      throw new NotFoundException('Agreement not found.');
+      throw agreementNotFound();
     }
     return agreement;
   }
 
-  async create(tenantId: string, input: CreateAgreementInput, actingUserId: string): Promise<Agreement> {
+  async create(
+    tenantId: string,
+    input: CreateAgreementInput,
+    actingUserId: string,
+  ): Promise<Agreement> {
     const partnership = await prisma.partnership.findFirst({
       where: { id: input.partnershipId, tenantId },
       select: { id: true },
     });
     if (!partnership) {
-      throw new NotFoundException('Partnership not found.');
+      throw new NotFoundException(
+        withReason('commercial.partnershipNotFound', 'Partnership not found.'),
+      );
     }
 
     const agreement = await prisma.agreement.create({
@@ -148,10 +162,16 @@ export class AgreementsService {
   ): Promise<Agreement> {
     const current = await this.getPlain(tenantId, agreementId);
 
-    if (status && status !== current.status) {
+    const statusChanges = status !== undefined && status !== current.status;
+    const reason = statusChanges ? transitionReason?.trim() : undefined;
+    if (statusChanges) {
       if (!VALID_TRANSITIONS[current.status].includes(status)) {
         throw new UnprocessableEntityException(
-          `Cannot move an agreement from ${current.status} to ${status}.`,
+          withReason(
+            'commercial.statusNotAllowed',
+            `An agreement can't move from "${inWords(current.status)}" to "${inWords(status)}".`,
+            { from: current.status, to: status },
+          ),
         );
       }
     }
@@ -166,24 +186,28 @@ export class AgreementsService {
           version: { increment: 1 },
         },
       });
-      if (status && status !== current.status) {
+      if (statusChanges) {
         this.logger.log(
-          `agreement_status_changed agreement_id=${updated.id} from=${current.status} to=${updated.status} reason=${transitionReason ?? '(none)'}`,
+          `agreement_status_changed agreement_id=${updated.id} from=${current.status} to=${updated.status} reason=${reason || '(none)'}`,
         );
       }
       await recordAuditEvent(tenantId, {
         actorId: actingUserId,
-        action: status && status !== current.status ? 'agreement_status_changed' : 'agreement_updated',
+        action: statusChanges ? 'agreement_status_changed' : 'agreement_updated',
         objectType: 'Agreement',
         objectId: updated.id,
         before: current,
-        after: updated,
+        // The agreement has no column for it: the trail is where it is kept.
+        after: reason ? { ...updated, transitionReason: reason } : updated,
       });
       return updated;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This agreement was changed by someone else. Refresh and try again.',
+          withReason(
+            'commercial.agreementChanged',
+            'This agreement was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;
@@ -195,41 +219,67 @@ export class AgreementsService {
     agreementId: string,
     input: CreateAgreementVersionInput,
     actingUserId: string,
-  ): Promise<AgreementVersion> {
-    const agreement = await this.getPlain(tenantId, agreementId);
-    if (agreement.status === 'EXPIRED' || agreement.status === 'TERMINATED') {
-      throw new UnprocessableEntityException(
-        `Cannot add a version to an agreement that is ${agreement.status}.`,
-      );
-    }
-    if (input.initiativeId) {
-      const initiative = await prisma.initiative.findFirst({
-        where: { id: input.initiativeId, tenantId },
-        select: { id: true },
-      });
-      if (!initiative) {
-        throw new NotFoundException('Initiative not found.');
+  ): Promise<AgreementVersionWithInitiative> {
+    const effectiveFrom = new Date(input.effectiveFrom);
+    const effectiveTo = input.effectiveTo ? new Date(input.effectiveTo) : undefined;
+    assertValidRange(effectiveFrom, effectiveTo);
+
+    const created = await prisma.$transaction(async (tx) => {
+      // One drafter at a time, so each reads the number the last one took.
+      await tx.$queryRaw`SELECT 1 FROM "agreements" WHERE "id" = ${agreementId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+      const agreement = await tx.agreement.findFirst({ where: { id: agreementId, tenantId } });
+      if (!agreement) {
+        throw agreementNotFound();
       }
-    }
+      if (agreement.status === 'EXPIRED' || agreement.status === 'TERMINATED') {
+        throw new UnprocessableEntityException(
+          withReason(
+            'commercial.agreementClosed',
+            `You can't add a version to an agreement that is "${inWords(agreement.status)}".`,
+            { status: agreement.status },
+          ),
+        );
+      }
+      if (input.initiativeId) {
+        const initiative = await tx.initiative.findFirst({
+          where: { id: input.initiativeId, tenantId },
+          select: { partnershipId: true },
+        });
+        if (!initiative) {
+          throw new NotFoundException(
+            withReason('commercial.initiativeNotFound', 'Initiative not found.'),
+          );
+        }
+        if (initiative.partnershipId !== agreement.partnershipId) {
+          throw new UnprocessableEntityException(
+            withReason(
+              'commercial.initiativeElsewhere',
+              'Choose an initiative from the same partnership as this agreement.',
+            ),
+          );
+        }
+      }
 
-    const last = await prisma.agreementVersion.findFirst({
-      where: { agreementId, tenantId },
-      orderBy: { versionNumber: 'desc' },
-      select: { versionNumber: true },
-    });
-
-    const created = await prisma.agreementVersion.create({
-      data: {
-        tenantId,
-        agreementId,
-        initiativeId: input.initiativeId,
-        terms: input.terms,
-        effectiveFrom: new Date(input.effectiveFrom),
-        effectiveTo: input.effectiveTo ? new Date(input.effectiveTo) : undefined,
-        versionNumber: (last?.versionNumber ?? 0) + 1,
-        createdById: actingUserId,
-        updatedById: actingUserId,
-      },
+      const last = await tx.agreementVersion.findFirst({
+        where: { agreementId, tenantId },
+        orderBy: { versionNumber: 'desc' },
+        select: { versionNumber: true },
+      });
+      return tx.agreementVersion.create({
+        data: {
+          tenantId,
+          agreementId,
+          initiativeId: input.initiativeId,
+          terms: input.terms,
+          effectiveFrom,
+          effectiveTo,
+          versionNumber: (last?.versionNumber ?? 0) + 1,
+          contentEditorIds: [actingUserId],
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+        include: WITH_INITIATIVE,
+      });
     });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
@@ -247,95 +297,121 @@ export class AgreementsService {
     versionId: string,
     { version, approvalStatus, terms, effectiveFrom, effectiveTo }: UpdateAgreementVersionInput,
     actingUserId: string,
-  ): Promise<AgreementVersion> {
+  ): Promise<AgreementVersionWithInitiative> {
     const current = await prisma.agreementVersion.findFirst({
       where: { id: versionId, agreementId, tenantId },
+      include: WITH_INITIATIVE,
     });
     if (!current) {
-      throw new NotFoundException('Agreement version not found.');
+      throw new NotFoundException(withReason('commercial.versionNotFound', 'Version not found.'));
     }
-    const membership = await prisma.membership.findFirst({
-      where: { tenantId, userId: actingUserId, status: 'ACTIVE' },
-    });
     const isApproving = approvalStatus === 'APPROVED';
-    const allowedRoles = isApproving ? APPROVE_ROLES : WRITE_ROLES;
-    if (!membership || !allowedRoles.includes(membership.role)) {
-      throw new ForbiddenException(
-        isApproving
-          ? 'Only an owner, admin or reviewer can approve an agreement version.'
-          : 'Only an owner, admin or manager can edit an agreement version.',
-      );
-    }
+    const editingContent =
+      terms !== undefined || effectiveFrom !== undefined || effectiveTo !== undefined;
+    await assertMayChangeVersion(tenantId, actingUserId, current, {
+      approving: isApproving,
+      editing: editingContent,
+    });
+    // The write below requires this same version, so from here on `current` is
+    // exactly the row being changed, its list of editors included.
+    if (current.version !== version) throw versionChanged();
 
-    // INV-002: an effective (approved) version cannot be edited — only a
-    // still-draft version's content is mutable.
-    const editingContent = terms !== undefined || effectiveFrom !== undefined || effectiveTo !== undefined;
-    if (editingContent && current.approvalStatus === 'APPROVED') {
-      throw new UnprocessableEntityException(
-        'This version is already approved and immutable — create a new version instead.',
-      );
-    }
+    const candidateFrom = effectiveFrom ? new Date(effectiveFrom) : current.effectiveFrom;
+    const candidateTo =
+      effectiveTo !== undefined
+        ? effectiveTo
+          ? new Date(effectiveTo)
+          : null
+        : current.effectiveTo;
+    assertValidRange(candidateFrom, candidateTo);
 
     const effectiveData: Prisma.AgreementVersionUncheckedUpdateInput = {
       terms,
-      effectiveFrom: effectiveFrom ? new Date(effectiveFrom) : undefined,
-      effectiveTo: effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : undefined,
+      effectiveFrom: effectiveFrom ? candidateFrom : undefined,
+      effectiveTo: effectiveTo !== undefined ? candidateTo : undefined,
+      contentEditorIds: editingContent ? withEditor(current, actingUserId) : undefined,
       updatedById: actingUserId,
       version: { increment: 1 },
     };
 
-    if (approvalStatus === 'APPROVED') {
-      if (current.approvalStatus === 'APPROVED') {
-        throw new UnprocessableEntityException('This version is already approved.');
-      }
+    if (isApproving) {
       const agreement = await this.getPlain(tenantId, agreementId);
       if (!APPROVABLE_AGREEMENT_STATUSES.includes(agreement.status)) {
         throw new UnprocessableEntityException(
-          `Cannot approve a version while the agreement is ${agreement.status}.`,
+          withReason(
+            'commercial.agreementNotApprovable',
+            `You can't approve a version while the agreement is "${inWords(agreement.status)}".`,
+            { status: agreement.status },
+          ),
         );
       }
-
-      const candidateFrom = effectiveFrom ? new Date(effectiveFrom) : current.effectiveFrom;
-      const candidateTo =
-        effectiveTo !== undefined ? (effectiveTo ? new Date(effectiveTo) : null) : current.effectiveTo;
-      const siblings = await prisma.agreementVersion.findMany({
-        where: { agreementId, tenantId, approvalStatus: 'APPROVED', id: { not: versionId } },
-      });
-      const conflict = siblings.find((s) =>
-        rangesOverlap(candidateFrom, candidateTo, s.effectiveFrom, s.effectiveTo),
-      );
-      if (conflict) {
-        throw new UnprocessableEntityException(
-          `This version's effective dates overlap with an already-approved version (v${conflict.versionNumber}).`,
-        );
-      }
+      const exception = await assertIndependentApprover(tenantId, actingUserId, current);
 
       effectiveData.approvalStatus = 'APPROVED';
       effectiveData.approvedById = actingUserId;
       effectiveData.approvedAt = new Date();
 
       try {
-        const [updated] = await prisma.$transaction([
-          prisma.agreementVersion.update({ where: { id: versionId, tenantId, version }, data: effectiveData }),
-          prisma.agreement.update({
-            where: { id: agreementId, tenantId },
-            data: { status: nextStatusAfterApproval(agreement.status), updatedById: actingUserId },
-          }),
-        ]);
+        const { updated, closed } = await prisma.$transaction(async (tx) => {
+          // Claiming the agreement at the version just read serializes
+          // approvals with each other and with status changes. Only then is
+          // the overlap check below reading a settled set of siblings.
+          await tx.agreement.update({
+            where: { id: agreementId, tenantId, version: agreement.version },
+            data: {
+              status: nextStatusAfterApproval(agreement.status),
+              updatedById: actingUserId,
+              version: { increment: 1 },
+            },
+          });
+          const siblings = await tx.agreementVersion.findMany({
+            where: { agreementId, tenantId, approvalStatus: 'APPROVED', id: { not: versionId } },
+          });
+          const closed: { before: AgreementVersion; after: AgreementVersion }[] = [];
+          for (const { version: before, effectiveTo: lastDay } of closeOpenEnded(
+            candidateFrom,
+            candidateTo,
+            siblings,
+          )) {
+            const after = await tx.agreementVersion.update({
+              where: { id: before.id, tenantId },
+              data: {
+                effectiveTo: lastDay,
+                updatedById: actingUserId,
+                version: { increment: 1 },
+              },
+            });
+            closed.push({ before, after });
+          }
+          const updated = await tx.agreementVersion.update({
+            where: { id: versionId, tenantId, version },
+            data: effectiveData,
+            include: WITH_INITIATIVE,
+          });
+          return { updated, closed };
+        });
+        for (const { before, after } of closed) {
+          await recordAuditEvent(tenantId, {
+            actorId: actingUserId,
+            action: 'agreement_version_closed',
+            objectType: 'AgreementVersion',
+            objectId: after.id,
+            before,
+            after,
+          });
+        }
         await recordAuditEvent(tenantId, {
           actorId: actingUserId,
           action: 'agreement_version_approved',
           objectType: 'AgreementVersion',
           objectId: updated.id,
           before: current,
-          after: updated,
+          after: { ...updated, ...exception },
         });
         return updated;
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-          throw new ConflictException(
-            'This version was changed by someone else. Refresh and try again.',
-          );
+          throw versionChanged();
         }
         throw error;
       }
@@ -345,6 +421,7 @@ export class AgreementsService {
       const updated = await prisma.agreementVersion.update({
         where: { id: versionId, tenantId, version },
         data: effectiveData,
+        include: WITH_INITIATIVE,
       });
       await recordAuditEvent(tenantId, {
         actorId: actingUserId,
@@ -357,7 +434,7 @@ export class AgreementsService {
       return updated;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-        throw new ConflictException('This version was changed by someone else. Refresh and try again.');
+        throw versionChanged();
       }
       throw error;
     }

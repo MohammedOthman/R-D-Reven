@@ -1,16 +1,15 @@
 import {
-  IsDateString,
   IsIn,
-  IsInt,
   IsObject,
   IsOptional,
   IsString,
   IsUUID,
-  Min,
   MaxLength,
   MinLength,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRecordVersion } from '../../../../common/record-version';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 import type {
   InitiativeCompletionDisposition,
   InitiativeHealth,
@@ -38,14 +37,12 @@ const DISPOSITION_VALUES: InitiativeCompletionDisposition[] = [
 const TREATMENT_VALUES: RemainingActionsTreatment[] = ['CANCEL_REMAINING', 'LEAVE_OPEN'];
 
 export class UpdateInitiativeDto {
-  /** The version the client last read — PRD §4.1 optimistic concurrency. */
   @ApiProperty()
-  @IsInt()
-  @Min(1)
+  @IsRecordVersion()
   version!: number;
 
   @ApiPropertyOptional({ enum: STAGES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(STAGES)
   stage?: InitiativeStage;
 
@@ -57,7 +54,7 @@ export class UpdateInitiativeDto {
   lastTransitionReason?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   @MinLength(1)
   @MaxLength(2000)
@@ -66,32 +63,32 @@ export class UpdateInitiativeDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsObject()
-  successMeasure?: Record<string, unknown>;
+  successMeasure?: Record<string, unknown> | null;
 
   @ApiPropertyOptional({ enum: VISIBILITY_VALUES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(VISIBILITY_VALUES)
   visibility?: InitiativeVisibility;
 
   @ApiPropertyOptional({ enum: HEALTH_VALUES })
   @IsOptional()
   @IsIn(HEALTH_VALUES)
-  health?: InitiativeHealth;
+  health?: InitiativeHealth | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
-  ownerId?: string;
+  ownerId?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
-  startDate?: string;
+  @IsRealDate()
+  startDate?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
-  targetDate?: string;
+  @IsRealDate()
+  targetDate?: string | null;
 
   /** Required (with `remainingActionsTreatment`) to move `stage` to COMPLETED. */
   @ApiPropertyOptional({ enum: DISPOSITION_VALUES })

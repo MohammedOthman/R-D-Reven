@@ -23,8 +23,23 @@ class FakePrismaClientKnownRequestError extends Error {
   }
 }
 
+const txClient = {
+  $queryRaw: async () => [{}],
+  commercialRule: {
+    findFirst: (...args: unknown[]) => commercialRuleFindFirst(...args),
+    update: (...args: unknown[]) => commercialRuleUpdate(...args),
+  },
+  commercialRuleVersion: {
+    findFirst: (...args: unknown[]) => commercialRuleVersionFindFirst(...args),
+    create: (...args: unknown[]) => commercialRuleVersionCreate(...args),
+    findMany: (...args: unknown[]) => commercialRuleVersionFindMany(...args),
+    update: (...args: unknown[]) => commercialRuleVersionUpdate(...args),
+  },
+};
+
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     commercialRule: {
       findFirst: (...args: unknown[]) => commercialRuleFindFirst(...args),
       create: (...args: unknown[]) => commercialRuleCreate(...args),
@@ -38,12 +53,11 @@ vi.mock('@revn/db', () => ({
     },
     membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
   },
-  Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError },
+  Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError, DbNull: null },
 }));
 
-const { CommercialRulesService } = await import(
-  '../src/modules/commercial-governance/commercial-rules/commercial-rules.service'
-);
+const { CommercialRulesService } =
+  await import('../src/modules/commercial-governance/commercial-rules/commercial-rules.service');
 
 const validDefinition = {
   combinator: 'AND',
@@ -68,6 +82,7 @@ function ruleVersion(overrides: Record<string, unknown> = {}) {
     commercialRuleId: 'rule-1',
     versionNumber: 1,
     precedence: 0,
+    contentEditorIds: ['drafter-1'],
     definition: validDefinition,
     effectiveFrom: new Date('2026-01-01'),
     effectiveTo: null,
@@ -89,7 +104,11 @@ describe('CommercialRulesService.create/update', () => {
     commercialRuleCreate.mockResolvedValue(rule());
     const service = new CommercialRulesService();
 
-    await service.create('tenant-1', { name: 'Standard eligibility', type: 'ELIGIBILITY' }, 'user-1');
+    await service.create(
+      'tenant-1',
+      { name: 'Standard eligibility', type: 'ELIGIBILITY' },
+      'user-1',
+    );
 
     expect(commercialRuleCreate).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ name: 'Standard eligibility' }) }),
@@ -123,7 +142,10 @@ describe('CommercialRulesService.createVersion — RULE-01 validation', () => {
         'tenant-1',
         'rule-1',
         {
-          definition: { combinator: 'AND', conditions: [{ field: 'x', operator: 'regex', value: '.*' }] },
+          definition: {
+            combinator: 'AND',
+            conditions: [{ field: 'x', operator: 'regex', value: '.*' }],
+          },
           effectiveFrom: '2026-01-01',
         },
         'user-1',
@@ -167,6 +189,7 @@ describe('CommercialRulesService.createVersion — RULE-01 validation', () => {
 
 describe('CommercialRulesService.updateVersion — RBAC, immutability and overlap', () => {
   beforeEach(() => {
+    commercialRuleUpdate.mockReset();
     commercialRuleVersionFindFirst.mockReset();
     commercialRuleVersionFindMany.mockReset();
     commercialRuleVersionUpdate.mockReset();

@@ -1,7 +1,7 @@
 'use client';
 
 import { apiFetch } from '../api/client';
-import type { Member, MembershipStatus } from './types';
+import type { InvitationResult, Member, MembershipStatus } from './types';
 import type { MembershipRole } from '../tenant/types';
 
 export function updateMember(
@@ -16,7 +16,10 @@ export function updateMember(
 }
 
 export function createInvitation(tenantId: string, input: { email: string; role: MembershipRole }) {
-  return apiFetch<void>(`/tenants/${tenantId}/invitations`, { method: 'POST', body: input });
+  return apiFetch<InvitationResult>(`/tenants/${tenantId}/invitations`, {
+    method: 'POST',
+    body: input,
+  });
 }
 
 export function revokeInvitation(tenantId: string, invitationId: string) {

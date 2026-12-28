@@ -11,9 +11,10 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { EmptyState, StatusBadge } from '@revn/ui';
-import { WorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { WorkspaceDay } from '@/src/components/WorkspaceDay';
 import { Link } from '@/src/i18n/navigation';
 import { getCurrentTenant } from '@/src/lib/tenant/session';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import { getDashboard } from '@/src/lib/dashboard/session';
 import { getPartnerships } from '@/src/lib/partnerships/session';
 import { getPartners } from '@/src/lib/partners/session';
@@ -27,6 +28,10 @@ import {
 import { dashboardAccess } from '@/src/lib/dashboard/visuals';
 
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'nav.commandCenter');
+}
 
 function QueueItem({
   children,
@@ -90,12 +95,7 @@ export default async function CommandCenterPage({
   const kpis = [
     { key: 'activePartnerships', icon: Handshake, href: '/partnerships', tone: 'blue' },
     { key: 'atRiskPartnerships', icon: AlertTriangle, href: '/partnerships', tone: 'alert' },
-    {
-      key: 'openInitiatives',
-      icon: Rocket,
-      href: canExecute ? '/initiatives' : undefined,
-      tone: 'blue',
-    },
+    { key: 'openInitiatives', icon: Rocket, href: '/initiatives', tone: 'blue' },
     {
       key: 'pendingDecisions',
       icon: Gavel,
@@ -110,6 +110,13 @@ export default async function CommandCenterPage({
       tone: 'blue',
     },
   ] as const;
+  // A Reviewer has no access to initiatives. The API answers null for them, and
+  // a zero here would claim there are none.
+  const visibleKpis = kpis.flatMap((kpi) => {
+    if (kpi.key === 'openInitiatives' && !canExecute) return [];
+    const value = dashboard.kpis[kpi.key];
+    return value === null ? [] : [{ ...kpi, value }];
+  });
   const exceptions = [
     ...dashboard.exceptions.atRiskPartnerships.map((p) => ({
       id: p.id,
@@ -117,18 +124,22 @@ export default async function CommandCenterPage({
       type: 'atRiskPartnership',
       href: '/partnerships',
     })),
-    ...dashboard.exceptions.blockedInitiatives.map((i) => ({
-      id: i.id,
-      name: i.objective,
-      type: 'blockedInitiative',
-      href: canExecute ? `/initiatives/${i.id}` : undefined,
-    })),
-    ...dashboard.exceptions.blockedActions.map((a) => ({
-      id: a.id,
-      name: a.title,
-      type: 'blockedAction',
-      href: undefined,
-    })),
+    ...(canExecute
+      ? [
+          ...dashboard.exceptions.blockedInitiatives.map((i) => ({
+            id: i.id,
+            name: i.objective,
+            type: 'blockedInitiative',
+            href: `/initiatives/${i.id}`,
+          })),
+          ...dashboard.exceptions.blockedActions.map((a) => ({
+            id: a.id,
+            name: a.title,
+            type: 'blockedAction',
+            href: undefined,
+          })),
+        ]
+      : []),
     ...dashboard.exceptions.rejectedOutcomes.map((o) => ({
       id: o.id,
       name: o.type,
@@ -158,9 +169,11 @@ export default async function CommandCenterPage({
         </div>
         <PortfolioHealth partnerships={partnerships} />
       </section>
-      <section className="rv-metrics" aria-label={v('metricsTitle')}>
-        {kpis.map(({ key, icon: Icon, href, tone }) => {
-          const value = dashboard.kpis[key];
+      <section
+        className={`rv-metrics ${visibleKpis.length === 5 ? 'rv-metrics--five' : ''}`}
+        aria-label={v('metricsTitle')}
+      >
+        {visibleKpis.map(({ key, icon: Icon, href, tone, value }) => {
           const content = (
             <>
               <div className={`rv-metric-icon rv-tone-${value > 0 ? tone : 'blue'}`}>
@@ -194,7 +207,7 @@ export default async function CommandCenterPage({
                 {v('attentionEyebrow')}
               </p>
               <h2 id="attention-heading">{t('exceptionsTitle')}</h2>
-              <p>{v('attentionDescription')}</p>
+              <p>{v(canExecute ? 'attentionDescription' : 'attentionDescriptionReviewer')}</p>
             </div>
           </div>
           {exceptions.length ? (
@@ -218,7 +231,7 @@ export default async function CommandCenterPage({
                 <CheckCheck size={28} aria-hidden="true" />
               </span>
               <h3>{t('noExceptionsTitle')}</h3>
-              <p>{t('noExceptionsDescription')}</p>
+              <p>{t(canExecute ? 'noExceptionsDescription' : 'noExceptionsDescriptionReviewer')}</p>
             </div>
           )}
           <div className="rv-attention-footer">
@@ -260,7 +273,7 @@ export default async function CommandCenterPage({
                   <span className="rv-timeline-node" aria-hidden="true" />
                   <div className="rv-queue-copy">
                     <p>{partnerName(p.id)}</p>
-                    <span>{p.nextReviewAt ? <WorkspaceDate value={p.nextReviewAt} /> : '—'}</span>
+                    <span>{p.nextReviewAt ? <WorkspaceDay value={p.nextReviewAt} /> : '—'}</span>
                   </div>
                 </QueueItem>
               ))}

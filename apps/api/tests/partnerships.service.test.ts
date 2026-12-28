@@ -19,6 +19,10 @@ class FakePrismaClientKnownRequestError extends Error {
 
 vi.mock('@revn/db', () => ({
   prisma: {
+    // Every id these tests assign belongs to an active member.
+    membership: {
+      count: async ({ where }: { where: { userId: { in: string[] } } }) => where.userId.in.length,
+    },
     partnership: {
       findFirst: (...args: unknown[]) => partnershipFindFirst(...args),
       findMany: (...args: unknown[]) => partnershipFindMany(...args),
@@ -175,6 +179,23 @@ describe('PartnershipsService.update — stage transitions', () => {
     expect(partnershipUpdate).not.toHaveBeenCalled();
   });
 
+  it('names every missing field in words, and by id for the web app to translate', async () => {
+    partnershipFindFirst.mockResolvedValue(
+      baseline({ stage: 'PLANNING', motion: '   ', objective: 'Grow', cadence: '\t' }),
+    );
+    const service = new PartnershipsService();
+
+    await expect(
+      service.update('tenant-1', 'partner-1', { version: 1, stage: 'ACTIVE' }, 'user-1'),
+    ).rejects.toMatchObject({
+      response: {
+        reason: 'portfolio.fieldsMissing',
+        message: 'Fill in these fields first: owner, motion, cadence, health, next review date.',
+        params: { fields: 'ownerId, motion, cadence, health, nextReviewAt' },
+      },
+    });
+  });
+
   it('allows Planning -> Active once every readiness field is present', async () => {
     partnershipFindFirst.mockResolvedValue(
       baseline({
@@ -298,7 +319,7 @@ describe('PartnershipsService.exportCsv — RPT-02 / T-022', () => {
     expect(recordCount).toBe(1);
     const lines = csv.split('\n');
     expect(lines[0]).toBe(
-      'Partner,Segment,Stage,Health,Owner,Sponsor,Motion,Objective,Cadence,Next Review,Created At',
+      '\ufeffPartner,Segment,Stage,Health,Owner,Sponsor,Motion,Objective,Cadence,Next Review,Created At',
     );
     expect(lines[1]).toBe(
       'Globex,Manufacturing,ACTIVE,HEALTHY,RBAC Owner,,Co-sell,Grow APAC,Monthly,2026-10-01T00:00:00.000Z,2026-01-01T00:00:00.000Z',

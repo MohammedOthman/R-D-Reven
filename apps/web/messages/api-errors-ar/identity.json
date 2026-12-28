@@ -1,0 +1,22 @@
+{
+  "identity.notSignedIn": "لم تسجّل الدخول بعد.",
+  "identity.sessionEnded": "انتهت جلستك. سجّل الدخول من جديد.",
+  "identity.wrongCredentials": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+  "identity.tooManyAttempts": "محاولات كثيرة خلال وقت قصير. حاول مجددًا لاحقًا (الوقت المتبقي بالدقائق: {minutes}).",
+  "identity.accountExists": "يوجد حساب مسجّل بهذا البريد الإلكتروني.",
+  "identity.accountExistsSignIn": "يوجد حساب مسجّل بهذا البريد الإلكتروني. سجّل الدخول بدلًا من ذلك.",
+  "identity.resetLinkInvalid": "رابط إعادة تعيين كلمة المرور غير صالح أو انتهت صلاحيته.",
+  "identity.invitationInvalid": "هذه الدعوة غير صالحة أو انتهت صلاحيتها.",
+  "identity.invitationNotFound": "لم نعثر على هذه الدعوة.",
+  "identity.invitationPending": "توجد دعوة قائمة لهذا البريد الإلكتروني لم تُقبل بعد.",
+  "identity.hasAccount": "لدى هذا الشخص حساب بالفعل، ولا يمكن حاليًا ضم حساب قائم إلى مؤسسة أخرى.",
+  "identity.memberNotFound": "لم نعثر على هذا العضو.",
+  "identity.ownerOnly": "وحده المالك يستطيع إضافة مالك آخر أو تعديله أو إزالته.",
+  "identity.lastOwner": "يجب أن يكون للمؤسسة مالك نشط واحد على الأقل.",
+  "identity.inAnotherOrganization": "أصبح هذا الشخص عضوًا في مؤسسة أخرى.",
+  "identity.alreadyInOrganization": "أنت عضو في مؤسسة بالفعل.",
+  "identity.pilotLocked": "إدارة الحسابات غير متاحة في النسخة التجريبية.",
+  "identity.pilotRoleUnavailable": "هذا الدور التجريبي غير متاح حاليًا.",
+  "identity.pilotOff": "الوضع التجريبي غير مفعّل.",
+  "identity.accessPaused": "وصولك إلى إحدى المؤسسات موقوف مؤقتًا. اطلب من أحد مالكيها أو مسؤوليها إعادته."
+}

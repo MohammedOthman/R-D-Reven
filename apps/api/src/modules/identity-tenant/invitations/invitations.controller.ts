@@ -15,6 +15,7 @@ import { InvitationsService } from './invitations.service';
 import { CreateInvitationDto } from './dto/create-invitation.dto';
 import { RoleGuard } from '../tenants/guards/role.guard';
 import { RequireRole } from '../tenants/decorators/require-role.decorator';
+import { PilotLockGuard } from '../auth/guards/pilot-lock.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.type';
 import type { Env } from '../../../common/config/env.validation';
@@ -45,24 +46,30 @@ export class InvitationsController {
   }
 
   @Post()
+  @UseGuards(PilotLockGuard)
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Invite a new teammate by email — owner/admin only.' })
+  @ApiOperation({
+    summary:
+      'Invite a teammate by email — owner/admin only. Returns the link when no email can be sent, and brings a removed member back at once.',
+  })
   async create(
     @Param('tenantId') tenantId: string,
     @Body() dto: CreateInvitationDto,
     @CurrentUser() claims: JwtPayload,
   ) {
     const webOrigin = this.configService.get('WEB_ORIGIN', { infer: true });
-    await this.invitationsService.create(
+    const result = await this.invitationsService.create(
       tenantId,
       dto.email,
       dto.role,
       claims.sub,
       `${webOrigin}/accept-invite`,
     );
+    return { invited: true, ...result };
   }
 
   @Delete(':invitationId')
+  @UseGuards(PilotLockGuard)
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Revoke a pending invitation — owner/admin only.' })
   async revoke(

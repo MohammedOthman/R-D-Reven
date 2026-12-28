@@ -29,7 +29,9 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createAgreement } from '@/src/lib/agreements/client';
-import { ApiError } from '@/src/lib/api/error';
+import { FormError } from '@/src/components/FormError';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -65,6 +67,7 @@ export function AgreementsContent({
   currentRole: MembershipRole;
 }) {
   const formatDate = useWorkspaceDate();
+  const paging = useTablePaging();
   const t = useTranslations('agreements');
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
@@ -135,9 +138,10 @@ export function AgreementsContent({
         onRowClick={(a) => router.push(`/agreements/${a.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
+        {...paging}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <CreateAgreementDialog
           open={formOpen}
           onOpenChange={setFormOpen}
@@ -167,6 +171,7 @@ function CreateAgreementDialog({
   onCreated: (agreementId: string) => void;
 }) {
   const t = useTranslations('agreements');
+  const apiErrorMessage = useApiErrorMessage();
   const partnerById = new Map(partners.map((p) => [p.id, p]));
   const [partnershipId, setPartnershipId] = useState(NONE);
   const [sourceRef, setSourceRef] = useState('');
@@ -186,24 +191,14 @@ function CreateAgreementDialog({
       onOpenChange(false);
       onCreated(agreement.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setPartnershipId(NONE);
-          setSourceRef('');
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>
@@ -211,7 +206,7 @@ function CreateAgreementDialog({
             <DialogDescription>{t('createDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="agreement-partnership" label={t('partnershipLabel')}>
             <Select value={partnershipId} onValueChange={setPartnershipId}>

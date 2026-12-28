@@ -13,6 +13,8 @@ const outcomeCreate = vi.fn();
 const outcomeUpdate = vi.fn();
 const membershipFindFirst = vi.fn();
 const evidenceCount = vi.fn();
+const evidenceFindMany = vi.fn(async (): Promise<unknown[]> => []);
+const contributionFindMany = vi.fn(async (): Promise<unknown[]> => []);
 const recordAuditEvent = vi.fn();
 
 vi.mock('../src/modules/audit-operations/audit.service', () => ({
@@ -37,7 +39,11 @@ vi.mock('@revn/db', () => ({
       update: (...args: unknown[]) => outcomeUpdate(...args),
     },
     membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
-    evidence: { count: (...args: unknown[]) => evidenceCount(...args) },
+    evidence: {
+      count: (...args: unknown[]) => evidenceCount(...args),
+      findMany: () => evidenceFindMany(),
+    },
+    contribution: { findMany: () => contributionFindMany() },
   },
   Prisma: { PrismaClientKnownRequestError: FakePrismaClientKnownRequestError },
 }));
@@ -55,6 +61,8 @@ function outcome(overrides: Record<string, unknown> = {}) {
     status: 'DRAFT',
     verifierId: null,
     createdById: 'user-1',
+    submittedById: null,
+    contentEditorIds: ['user-1'],
     version: 1,
     ...overrides,
   };

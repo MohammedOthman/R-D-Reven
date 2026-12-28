@@ -1,13 +1,6 @@
-import {
-  IsBoolean,
-  IsDateString,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsBoolean, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 
 export class CreateDecisionDto {
   @ApiPropertyOptional()
@@ -35,7 +28,7 @@ export class CreateDecisionDto {
   deciderId?: string;
 
   @ApiProperty()
-  @IsDateString()
+  @IsRealDate()
   effectiveDate!: string;
 
   @ApiPropertyOptional()
@@ -49,9 +42,9 @@ export class CreateDecisionDto {
   @IsUUID()
   initiativeId?: string;
 
-  /** DEC-02: a restricted decision needs an authorized approver who isn't its own creator before it's final. */
+  /** DEC-02: a restricted decision needs an authorized approver who has not written any of it before it's final. */
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsBoolean()
   requiresApproval?: boolean;
 }

@@ -7,39 +7,30 @@ import { useTranslations } from 'next-intl';
 import { Card, CardContent, FormField, Input, Button } from '@revn/ui';
 import { Link, useRouter } from '@/src/i18n/navigation';
 import { signIn } from '@/src/lib/auth/client';
+import { hasCode, useAccountForm } from '@/src/lib/auth/use-account-form';
+import { FormError } from '@/src/components/FormError';
 
 export function SignInForm() {
   const t = useTranslations('auth.signIn');
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string }>({});
+  const form = useAccountForm({
+    email: { id: 'signin-email', apiField: 'email', rule: 'email' },
+    password: { id: 'signin-password', apiField: 'password', rule: 'password' },
+  });
+  const { submitting, fieldErrors } = form;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const errors = {
-      ...(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? { email: t('emailError') } : {}),
-      ...(!password ? { password: t('passwordError') } : {}),
-    };
-    setFieldErrors(errors);
-    setError(null);
-    if (errors.email || errors.password) {
-      document.getElementById(errors.email ? 'signin-email' : 'signin-password')?.focus();
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
+    if (!form.begin({ email, password })) return;
     try {
       await signIn({ email: email.trim(), password });
       router.replace('/workspace');
       router.refresh();
-    } catch {
-      // Deliberately generic — the API already avoids disclosing whether the
-      // email exists (PRD §7.1); the UI shouldn't narrow that back down.
-      setError(t('genericError'));
-      setSubmitting(false);
+    } catch (error) {
+      // Neither the API nor this form says which of the two was wrong (PRD §7.1).
+      form.fail(error, hasCode(error, 'UNAUTHENTICATED') ? t('genericError') : t('requestFailed'));
     }
   };
 
@@ -94,11 +85,7 @@ export function SignInForm() {
             </Link>
           </div>
 
-          {error && (
-            <p role="alert" className="text-status-alert text-sm">
-              {error}
-            </p>
-          )}
+          <FormError message={form.formError} />
 
           <Button type="submit" loading={submitting} className="w-full">
             {submitting ? t('submitting') : t('submit')}

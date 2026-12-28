@@ -1,10 +1,9 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDate, useWorkspaceTimezone } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
-import type { FormEvent } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Download } from 'lucide-react';
 import {
   PageHeader,
@@ -26,8 +25,12 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@revn/ui';
-import { listAuditEvents, auditExportUrl } from '@/src/lib/audit/client';
-import { ApiError } from '@/src/lib/api/error';
+import { FormError } from '@/src/components/FormError';
+import { saveFile } from '@/src/lib/save-file';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { listAuditEvents, downloadAuditExport } from '@/src/lib/audit/client';
+import { dayRange } from '@/src/lib/audit/day-range';
+import { useMemberLabel } from '@/src/lib/members/use-member-label';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { MemberSummary } from '@/src/lib/members/types';
 import type { AuditEvent, AuditEventFilters } from '@/src/lib/audit/types';
@@ -49,26 +52,38 @@ export function AuditContent({
   currentRole: MembershipRole;
 }) {
   const formatDate = useWorkspaceDate();
+  const locale = useLocale();
   const t = useTranslations('audit');
+  const timezone = useWorkspaceTimezone();
+  const apiErrorMessage = useApiErrorMessage();
+  const memberLabel = useMemberLabel();
+  // What is typed in the form, and what the table on screen was searched with.
+  // Paging and exporting must follow the second, or they mix two searches.
   const [filters, setFilters] = useState<AuditEventFilters>(EMPTY_FILTERS);
+  const [applied, setApplied] = useState<AuditEventFilters>(EMPTY_FILTERS);
   const [events, setEvents] = useState(initialEvents);
   const [nextCursor, setNextCursor] = useState(initialNextCursor);
   const [loading, setLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<AuditEvent | null>(null);
 
-  const memberName = (userId: string | null) => members.find((m) => m.id === userId)?.name ?? '—';
+  const memberName = (userId: string | null) => {
+    const member = members.find((m) => m.id === userId);
+    return member ? memberLabel(member) : '—';
+  };
 
-  const runSearch = async (event?: FormEvent) => {
-    event?.preventDefault();
+  const search = async (draft: AuditEventFilters) => {
     setLoading(true);
     setError(null);
     try {
-      const result = await listAuditEvents(tenantId, filters);
+      const next = { ...draft, ...dayRange(draft, timezone) };
+      const result = await listAuditEvents(tenantId, next);
+      setApplied(next);
       setEvents(result.events);
       setNextCursor(result.nextCursor);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setLoading(false);
     }
@@ -79,19 +94,41 @@ export function AuditContent({
     setLoading(true);
     setError(null);
     try {
-      const result = await listAuditEvents(tenantId, { ...filters, cursor: nextCursor });
+      const result = await listAuditEvents(tenantId, { ...applied, cursor: nextCursor });
       setEvents((prev) => [...prev, ...result.events]);
       setNextCursor(result.nextCursor);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setLoading(false);
     }
   };
 
+  const exportCsv = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      saveFile(await downloadAuditExport(tenantId, applied), 'audit-events.csv');
+    } catch (err) {
+      setError(apiErrorMessage(err, t('genericError')));
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const clearFilters = () => {
     setFilters(EMPTY_FILTERS);
+    void search(EMPTY_FILTERS);
   };
+
+  // An event written by a newer or older version may have no name here yet.
+  const actionLabel = (action: string) =>
+    t.has(`actions.${action}`) ? t(`actions.${action}`) : action;
+  const recordLabel = (type: string) => (t.has(`records.${type}`) ? t(`records.${type}`) : type);
+  const byLabel = (options: Record<string, string>) =>
+    Object.entries(options).sort(([, one], [, other]) => one.localeCompare(other, locale));
+  const actionOptions = byLabel(t.raw('actions') as Record<string, string>);
+  const recordOptions = byLabel(t.raw('records') as Record<string, string>);
 
   const columns: DataTableColumn<AuditEvent>[] = [
     {
@@ -107,16 +144,12 @@ export function AuditContent({
     {
       key: 'action',
       header: t('actionHeader'),
-      render: (e) => e.action,
+      render: (e) => actionLabel(e.action),
     },
     {
       key: 'object',
       header: t('objectHeader'),
-      render: (e) => (
-        <span className="text-muted-body text-xs">
-          {e.objectType} · {e.objectId}
-        </span>
-      ),
+      render: (e) => <span className="text-muted-body text-xs">{recordLabel(e.objectType)}</span>,
     },
   ];
 
@@ -128,17 +161,34 @@ export function AuditContent({
         <p className="text-muted-body text-sm">{t('scopedNotice')}</p>
       ) : null}
 
-      <form onSubmit={runSearch}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void search(filters);
+        }}
+      >
         <FilterBar
           filters={
             <>
               <FormField id="audit-object-type" label={t('objectTypeLabel')}>
-                <Input
-                  id="audit-object-type"
-                  placeholder={t('objectTypePlaceholder')}
-                  value={filters.objectType ?? ''}
-                  onChange={(e) => setFilters((f) => ({ ...f, objectType: e.target.value }))}
-                />
+                <Select
+                  value={filters.objectType ?? NONE}
+                  onValueChange={(value) =>
+                    setFilters((f) => ({ ...f, objectType: value === NONE ? undefined : value }))
+                  }
+                >
+                  <SelectTrigger id="audit-object-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>{t('anyRecordOption')}</SelectItem>
+                    {recordOptions.map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </FormField>
               <FormField id="audit-object-id" label={t('objectIdLabel')}>
                 <Input
@@ -148,12 +198,24 @@ export function AuditContent({
                 />
               </FormField>
               <FormField id="audit-action" label={t('actionLabel')}>
-                <Input
-                  id="audit-action"
-                  placeholder={t('actionPlaceholder')}
-                  value={filters.action ?? ''}
-                  onChange={(e) => setFilters((f) => ({ ...f, action: e.target.value }))}
-                />
+                <Select
+                  value={filters.action ?? NONE}
+                  onValueChange={(value) =>
+                    setFilters((f) => ({ ...f, action: value === NONE ? undefined : value }))
+                  }
+                >
+                  <SelectTrigger id="audit-action">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>{t('anyActionOption')}</SelectItem>
+                    {actionOptions.map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </FormField>
               <FormField id="audit-actor" label={t('actorHeader')}>
                 <Select
@@ -169,7 +231,7 @@ export function AuditContent({
                     <SelectItem value={NONE}>{t('anyActorOption')}</SelectItem>
                     {members.map((m) => (
                       <SelectItem key={m.id} value={m.id}>
-                        {m.name}
+                        {memberLabel(m)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -200,15 +262,16 @@ export function AuditContent({
           }
           actions={
             <>
-              <a
-                href={auditExportUrl(tenantId, filters)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
+              <Button
+                type="button"
+                variant="link"
+                loading={exporting}
+                onClick={exportCsv}
+                className="gap-1.5"
               >
                 <Download className="size-4" aria-hidden="true" />
-                {t('exportButton')}
-              </a>
+                {exporting ? t('exporting') : t('exportButton')}
+              </Button>
               <Button type="button" variant="ghost" onClick={clearFilters}>
                 {t('clearFilters')}
               </Button>
@@ -220,7 +283,7 @@ export function AuditContent({
         />
       </form>
 
-      {error && <p className="text-status-alert text-sm">{error}</p>}
+      <FormError message={error} />
 
       <DataTable
         columns={columns}
@@ -240,17 +303,17 @@ export function AuditContent({
       )}
 
       <Dialog open={!!selected} onOpenChange={(open) => !open && setSelected(null)}>
-        <DialogContent>
+        <DialogContent closeLabel={t('close')}>
           {selected && (
             <div className="flex flex-col gap-4">
               <DialogHeader>
-                <DialogTitle>{selected.action}</DialogTitle>
+                <DialogTitle>{actionLabel(selected.action)}</DialogTitle>
                 <DialogDescription>
-                  {selected.objectType} · {selected.objectId}
+                  {recordLabel(selected.objectType)} · <bdi>{selected.objectId}</bdi>
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="grid grid-cols-2 gap-4 text-sm">
+              <div className="grid gap-4 text-sm sm:grid-cols-2">
                 <div>
                   <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
                     {t('actorHeader')}
@@ -263,7 +326,7 @@ export function AuditContent({
                   </p>
                   <p className="text-ink">{formatDate(selected.createdAt, true)}</p>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
                     {t('correlationLabel')}
                   </p>
@@ -271,12 +334,15 @@ export function AuditContent({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <p className="text-muted-body mb-1 text-xs font-medium tracking-[var(--tracking-label)] uppercase">
                     {t('beforeLabel')}
                   </p>
-                  <pre className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-xs">
+                  <pre
+                    dir="ltr"
+                    className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-left text-xs"
+                  >
                     {selected.before ? JSON.stringify(selected.before, null, 2) : t('noneOption')}
                   </pre>
                 </div>
@@ -284,7 +350,10 @@ export function AuditContent({
                   <p className="text-muted-body mb-1 text-xs font-medium tracking-[var(--tracking-label)] uppercase">
                     {t('afterLabel')}
                   </p>
-                  <pre className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-xs">
+                  <pre
+                    dir="ltr"
+                    className="bg-canvas max-h-64 overflow-auto rounded-md border border-[var(--border-default)] p-2 text-left text-xs"
+                  >
                     {selected.after ? JSON.stringify(selected.after, null, 2) : t('noneOption')}
                   </pre>
                 </div>

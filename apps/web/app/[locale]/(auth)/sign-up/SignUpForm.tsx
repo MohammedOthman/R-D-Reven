@@ -7,7 +7,8 @@ import { useTranslations } from 'next-intl';
 import { Card, CardContent, FormField, Input, Button } from '@revn/ui';
 import { Link, useRouter } from '@/src/i18n/navigation';
 import { signUp } from '@/src/lib/auth/client';
-import { ApiError } from '@/src/lib/api/error';
+import { hasCode, useAccountForm } from '@/src/lib/auth/use-account-form';
+import { FormError } from '@/src/components/FormError';
 
 export function SignUpForm() {
   const t = useTranslations('auth.signUp');
@@ -15,39 +16,23 @@ export function SignUpForm() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [errors, setErrors] = useState<{
-    name?: string;
-    email?: string;
-    password?: string;
-    general?: string;
-  }>({});
+  const form = useAccountForm({
+    name: { id: 'signup-name', apiField: 'name', rule: 'name' },
+    email: { id: 'signup-email', apiField: 'email', rule: 'email' },
+    password: { id: 'signup-password', apiField: 'password', rule: 'newPassword' },
+  });
+  const { submitting, fieldErrors: errors } = form;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
-    setErrors({});
+    if (!form.begin({ name, email, password })) return;
     try {
-      await signUp({ name, email, password });
+      await signUp({ name: name.trim(), email: email.trim(), password });
       router.replace('/workspace');
       router.refresh();
-    } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.body.code === 'CONFLICT') {
-          setErrors({ email: err.body.message });
-        } else if (err.body.field_errors?.length) {
-          setErrors({
-            name: err.fieldError('name') ? t('nameLabel') : undefined,
-            email: err.fieldError('email') ? t('emailLabel') : undefined,
-            password: err.fieldError('password') ? t('passwordHint') : undefined,
-          });
-        } else {
-          setErrors({ general: t('genericError') });
-        }
-      } else {
-        setErrors({ general: t('genericError') });
-      }
-      setSubmitting(false);
+    } catch (error) {
+      if (hasCode(error, 'CONFLICT')) form.fail(error, t('emailTaken'), 'email');
+      else form.fail(error, t('genericError'));
     }
   };
 
@@ -104,11 +89,7 @@ export function SignUpForm() {
             />
           </FormField>
 
-          {errors.general && (
-            <p role="alert" className="text-status-alert font-body text-sm">
-              {errors.general}
-            </p>
-          )}
+          <FormError message={form.formError} />
 
           <Button type="submit" loading={submitting} className="w-full">
             {submitting ? t('submitting') : t('submit')}

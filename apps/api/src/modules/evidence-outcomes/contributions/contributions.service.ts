@@ -5,7 +5,11 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Prisma, prisma, type Contribution } from '@revn/db';
+import { withReason } from '../../../common/reason';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
+import { initiativeNotFound, nothingToChange, partnershipNotFound } from '../../execution/parents';
+import { touchOutcomesForProof } from '../outcome-proof';
 
 export interface CreateContributionInput {
   partnershipId?: string;
@@ -31,35 +35,30 @@ export interface UpdateContributionInput {
 export class ContributionsService {
   private async assertLinksExist(
     tenantId: string,
-    { partnershipId, initiativeId, actionId, outcomeId }: CreateContributionInput,
+    { partnershipId, initiativeId, actionId }: CreateContributionInput,
   ): Promise<void> {
     if (partnershipId) {
       const partnership = await prisma.partnership.findFirst({
         where: { id: partnershipId, tenantId },
         select: { id: true },
       });
-      if (!partnership) throw new NotFoundException('Partnership not found.');
+      if (!partnership) throw partnershipNotFound();
     }
     if (initiativeId) {
       const initiative = await prisma.initiative.findFirst({
         where: { id: initiativeId, tenantId },
         select: { id: true },
       });
-      if (!initiative) throw new NotFoundException('Initiative not found.');
+      if (!initiative) throw initiativeNotFound();
     }
     if (actionId) {
       const action = await prisma.action.findFirst({
         where: { id: actionId, tenantId },
         select: { id: true },
       });
-      if (!action) throw new NotFoundException('Action not found.');
-    }
-    if (outcomeId) {
-      const outcome = await prisma.outcome.findFirst({
-        where: { id: outcomeId, tenantId },
-        select: { id: true },
-      });
-      if (!outcome) throw new NotFoundException('Outcome not found.');
+      if (!action) {
+        throw new NotFoundException(withReason('execution.actionNotFound', 'Action not found.'));
+      }
     }
   }
 
@@ -74,18 +73,20 @@ export class ContributionsService {
   ): Promise<Contribution[]> {
     return prisma.contribution.findMany({
       where: { tenantId, ...filters },
-      orderBy: { observedAt: 'desc' },
+      orderBy: [{ observedAt: 'desc' }, { id: 'desc' }],
       include: { evidence: true },
     });
   }
 
-  async get(tenantId: string, contributionId: string): Promise<Contribution> {
+  async get(tenantId: string, contributionId: string) {
     const contribution = await prisma.contribution.findFirst({
       where: { id: contributionId, tenantId },
       include: { evidence: true },
     });
     if (!contribution) {
-      throw new NotFoundException('Contribution not found.');
+      throw new NotFoundException(
+        withReason('evidence.contributionNotFound', 'Contribution not found.'),
+      );
     }
     return contribution;
   }
@@ -99,26 +100,33 @@ export class ContributionsService {
     // one required, mirroring Action's initiativeId/reviewId pattern.
     if (!input.partnershipId && !input.initiativeId && !input.actionId && !input.outcomeId) {
       throw new UnprocessableEntityException(
-        'A contribution needs to link to a partnership, initiative, action or outcome.',
+        withReason(
+          'evidence.contributionNeedsLink',
+          'A contribution needs to link to a partnership, initiative, action or outcome.',
+        ),
       );
     }
     await this.assertLinksExist(tenantId, input);
+    await assertActiveMembers(tenantId, [input.actorId]);
 
-    const contribution = await prisma.contribution.create({
-      data: {
-        tenantId,
-        partnershipId: input.partnershipId,
-        initiativeId: input.initiativeId,
-        actionId: input.actionId,
-        outcomeId: input.outcomeId,
-        type: input.type,
-        actorId: input.actorId ?? actingUserId,
-        observedAt: new Date(input.observedAt),
-        narrative: input.narrative,
-        classification: input.classification ?? 'INTERNAL',
-        createdById: actingUserId,
-        updatedById: actingUserId,
-      },
+    const contribution = await prisma.$transaction(async (tx) => {
+      await touchOutcomesForProof(tx, tenantId, [input.outcomeId], actingUserId);
+      return tx.contribution.create({
+        data: {
+          tenantId,
+          partnershipId: input.partnershipId,
+          initiativeId: input.initiativeId,
+          actionId: input.actionId,
+          outcomeId: input.outcomeId,
+          type: input.type,
+          actorId: input.actorId ?? actingUserId,
+          observedAt: new Date(input.observedAt),
+          narrative: input.narrative,
+          classification: input.classification ?? 'INTERNAL',
+          createdById: actingUserId,
+          updatedById: actingUserId,
+        },
+      });
     });
     await recordAuditEvent(tenantId, {
       actorId: actingUserId,
@@ -136,22 +144,42 @@ export class ContributionsService {
     { version, observedAt, ...data }: UpdateContributionInput,
     actingUserId: string,
   ): Promise<Contribution> {
-    await this.get(tenantId, contributionId);
+    const { evidence, ...current } = await this.get(tenantId, contributionId);
+    // Older evidence could tie this contribution to an outcome it was not made for.
+    const outcomeIds = [current.outcomeId, ...evidence.map((item) => item.outcomeId)];
+    if (observedAt === undefined && Object.values(data).every((value) => value === undefined)) {
+      throw nothingToChange();
+    }
 
     try {
-      return await prisma.contribution.update({
-        where: { id: contributionId, tenantId, version },
-        data: {
-          ...data,
-          observedAt: observedAt ? new Date(observedAt) : undefined,
-          updatedById: actingUserId,
-          version: { increment: 1 },
-        },
+      const updated = await prisma.$transaction(async (tx) => {
+        await touchOutcomesForProof(tx, tenantId, outcomeIds, actingUserId);
+        return tx.contribution.update({
+          where: { id: contributionId, tenantId, version },
+          data: {
+            ...data,
+            observedAt: observedAt ? new Date(observedAt) : undefined,
+            updatedById: actingUserId,
+            version: { increment: 1 },
+          },
+        });
       });
+      await recordAuditEvent(tenantId, {
+        actorId: actingUserId,
+        action: 'contribution_updated',
+        objectType: 'Contribution',
+        objectId: updated.id,
+        before: current,
+        after: updated,
+      });
+      return updated;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This contribution was changed by someone else. Refresh and try again.',
+          withReason(
+            'evidence.contributionChanged',
+            'This contribution was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;

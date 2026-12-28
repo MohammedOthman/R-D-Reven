@@ -1,10 +1,10 @@
 'use client';
 
 import { useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
-import { Plus, Pencil, Archive, RotateCcw, Handshake, FileUp, Download } from 'lucide-react';
+import { Plus, Pencil, Archive, RotateCcw, Handshake, FileUp } from 'lucide-react';
 import {
   PageHeader,
   DataTable,
@@ -32,10 +32,17 @@ import {
 import { useRouter } from '@/src/i18n/navigation';
 import { createPartner, updatePartner } from '@/src/lib/partners/client';
 import { createPartnership, updatePartnership } from '@/src/lib/partnerships/client';
-import { ApiError } from '@/src/lib/api/error';
+import { ConfirmDialog } from '@/src/components/ConfirmDialog';
+import { DialogOpener } from '@/src/components/DialogOpener';
+import { DownloadButton } from '@/src/components/DownloadButton';
+import { FormError } from '@/src/components/FormError';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useRefresh } from '@/src/lib/use-refresh';
+import { useTablePaging } from '@/src/lib/table-paging';
+import { useMemberLabel } from '@/src/lib/members/use-member-label';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
-import type { MemberSummary } from '@/src/lib/members/types';
+import { pickableMembers, type MemberSummary } from '@/src/lib/members/types';
 import {
   PARTNERSHIP_HEALTH_VALUES,
   VALID_PARTNERSHIP_TRANSITIONS,
@@ -53,8 +60,6 @@ const IMPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN'];
 // same "Portfolio read" role set the list route itself is gated to.
 const EXPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
-
 const STAGE_TONE: Record<
   PartnershipStage,
   'neutral' | 'accent' | 'positive' | 'caution' | 'alert'
@@ -75,6 +80,11 @@ const HEALTH_TONE: Record<PartnershipHealth, 'positive' | 'caution' | 'alert'> =
   CRITICAL: 'alert',
 };
 
+/** Stages with no way back, and the messages that say so before moving there. */
+const FINAL_STAGES = { TERMINATED: 'terminateConfirm', ARCHIVED: 'archiveConfirm' } as const;
+type FinalStage = keyof typeof FINAL_STAGES;
+const isFinalStage = (stage: PartnershipStage): stage is FinalStage => stage in FINAL_STAGES;
+
 interface PartnerFormValues {
   legalName: string;
   displayName: string;
@@ -93,7 +103,7 @@ function toFormValues(partner?: Partner): PartnerFormValues {
 
 function parseDomains(input: string): string[] {
   return input
-    .split(',')
+    .split(/[,،]/)
     .map((d) => d.trim())
     .filter(Boolean);
 }
@@ -113,6 +123,9 @@ export function PartnershipsContent({
 }) {
   const t = useTranslations('partnerships');
   const router = useRouter();
+  const apiErrorMessage = useApiErrorMessage();
+  const paging = useTablePaging();
+  const [refreshing, refresh] = useRefresh();
   const { toast } = useToast();
   const canWrite = WRITE_ROLES.includes(currentRole);
   const canImport = IMPORT_ROLES.includes(currentRole);
@@ -121,7 +134,19 @@ export function PartnershipsContent({
   const [formOpen, setFormOpen] = useState(canWrite && searchParams.get('create') === 'partner');
   const [editingPartner, setEditingPartner] = useState<Partner | null>(null);
   const [relationshipPartner, setRelationshipPartner] = useState<Partner | null>(null);
+  const [saving, setSaving] = useState(false);
+  // The row last archived or reactivated. It stays busy until the page shows the change.
   const [busyId, setBusyId] = useState<string | null>(null);
+  const busy = saving || refreshing;
+
+  // The link that opens the form has done its work once the page is up. Left
+  // in the URL, it would open the form again on every reload.
+  useEffect(() => {
+    if (searchParams.get('create') !== 'partner') return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('create');
+    window.history.replaceState(null, '', url);
+  }, [searchParams]);
 
   const partnershipByPartnerId = new Map(initialPartnerships.map((p) => [p.partnerId, p]));
 
@@ -137,23 +162,21 @@ export function PartnershipsContent({
 
   const handleToggleArchive = async (partner: Partner) => {
     setBusyId(partner.id);
+    setSaving(true);
     try {
       await updatePartner(tenantId, partner.id, {
         version: partner.version,
         status: partner.status === 'ACTIVE' ? 'ARCHIVED' : 'ACTIVE',
       });
-      router.refresh();
+      refresh();
     } catch (err) {
       toast({
         title: t('updateErrorTitle'),
-        description:
-          err instanceof ApiError && err.body.code === 'CONFLICT'
-            ? t('conflictError')
-            : t('genericError'),
+        description: apiErrorMessage(err, t('genericError')),
         variant: 'error',
       });
     } finally {
-      setBusyId(null);
+      setSaving(false);
     }
   };
 
@@ -225,23 +248,31 @@ export function PartnershipsContent({
             align: 'end' as const,
             render: (p: Partner) => (
               <div className="flex justify-end gap-1.5">
-                <Button
+                <DialogOpener
                   variant="ghost"
                   size="sm"
+                  busy={busy}
                   onClick={() => setRelationshipPartner(p)}
                   className="gap-1.5"
                 >
                   <Handshake className="size-4" aria-hidden="true" />
                   {t('relationship.manageAction')}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => openEdit(p)} className="gap-1.5">
+                </DialogOpener>
+                <DialogOpener
+                  variant="ghost"
+                  size="sm"
+                  busy={busy}
+                  onClick={() => openEdit(p)}
+                  className="gap-1.5"
+                >
                   <Pencil className="size-4" aria-hidden="true" />
                   {t('editAction')}
-                </Button>
+                </DialogOpener>
                 <Button
                   variant="ghost"
                   size="sm"
-                  loading={busyId === p.id}
+                  loading={busy && busyId === p.id}
+                  disabled={busy}
                   onClick={() => handleToggleArchive(p)}
                   className="gap-1.5"
                 >
@@ -272,17 +303,13 @@ export function PartnershipsContent({
         description={t('description')}
         actions={
           canWrite || canImport || canExport ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {canExport && (
-                <a
-                  href={`${API_URL}/tenants/${tenantId}/partnerships/export.csv`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
-                >
-                  <Download className="size-4" aria-hidden="true" />
-                  {t('exportButton')}
-                </a>
+                <DownloadButton
+                  path={`/tenants/${tenantId}/partnerships/export.csv`}
+                  fileName="partnerships.csv"
+                  label={t('exportButton')}
+                />
               )}
               {canImport && (
                 <Button
@@ -311,15 +338,17 @@ export function PartnershipsContent({
         getRowId={(p) => p.id}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
+        {...paging}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <PartnerFormDialog
+          key={editingPartner?.id ?? 'new'}
           open={formOpen}
           onOpenChange={setFormOpen}
           tenantId={tenantId}
           partner={editingPartner}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
 
@@ -333,7 +362,7 @@ export function PartnershipsContent({
           partner={relationshipPartner}
           partnership={partnershipByPartnerId.get(relationshipPartner.id) ?? null}
           members={members}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
     </div>
@@ -354,6 +383,7 @@ function PartnerFormDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('partnerships');
+  const apiErrorMessage = useApiErrorMessage();
   const [values, setValues] = useState<PartnerFormValues>(() => toFormValues(partner ?? undefined));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -369,7 +399,7 @@ function PartnerFormDialog({
           version: partner.version,
           legalName: values.legalName,
           displayName: values.displayName || values.legalName,
-          segment: values.segment || undefined,
+          segment: values.segment || null,
           domains,
         });
       } else {
@@ -383,24 +413,14 @@ function PartnerFormDialog({
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      if (err instanceof ApiError && err.body.code === 'CONFLICT') {
-        setError(partner ? t('conflictError') : t('duplicateNameError'));
-      } else {
-        setError(t('genericError'));
-      }
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setValues(toFormValues(partner ?? undefined));
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>
@@ -408,11 +428,12 @@ function PartnerFormDialog({
             <DialogDescription>{t('formDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          <FormField id="partner-legal-name" label={t('legalNameLabel')} error={error ?? undefined}>
+          <FormError message={error} />
+
+          <FormField id="partner-legal-name" label={t('legalNameLabel')}>
             <Input
               id="partner-legal-name"
               required
-              invalid={!!error}
               value={values.legalName}
               onChange={(e) => setValues((v) => ({ ...v, legalName: e.target.value }))}
             />
@@ -452,7 +473,7 @@ function PartnerFormDialog({
                 {t('cancel')}
               </Button>
             </DialogClose>
-            <Button type="submit" loading={submitting}>
+            <Button type="submit" disabled={!values.legalName.trim()} loading={submitting}>
               {submitting ? t('saving') : t('save')}
             </Button>
           </DialogFooter>
@@ -502,43 +523,41 @@ function PartnershipDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('partnerships');
+  const apiErrorMessage = useApiErrorMessage();
+  const memberLabel = useMemberLabel();
   const [values, setValues] = useState<RelationshipFormValues>(() =>
     toRelationshipFormValues(partnership),
   );
   const [pendingStage, setPendingStage] = useState<PartnershipStage | null>(null);
+  const [confirmingStage, setConfirmingStage] = useState<FinalStage | null>(null);
   const [transitionReason, setTransitionReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fieldsPayload = () => ({
-    ownerId: values.ownerId === NONE ? undefined : values.ownerId,
-    sponsorId: values.sponsorId === NONE ? undefined : values.sponsorId,
-    motion: values.motion || undefined,
-    objective: values.objective || undefined,
-    cadence: values.cadence || undefined,
-    health: values.health === NONE ? undefined : (values.health as PartnershipHealth),
-    nextReviewAt: values.nextReviewAt ? new Date(values.nextReviewAt).toISOString() : undefined,
+  const startPayload = () => ({
+    ownerId: values.ownerId === NONE ? null : values.ownerId,
+    sponsorId: values.sponsorId === NONE ? null : values.sponsorId,
+    motion: values.motion || null,
+    objective: values.objective || null,
+    cadence: values.cadence || null,
+    nextReviewAt: values.nextReviewAt ? new Date(values.nextReviewAt).toISOString() : null,
   });
-
-  const errorMessage = (err: unknown, fallbackDuplicate: string) => {
-    if (err instanceof ApiError) {
-      if (err.body.code === 'CONFLICT') return t('conflictError');
-      if (err.body.code === 'UNPROCESSABLE_ENTITY') return err.body.message;
-      if (fallbackDuplicate && err.body.code === 'CONFLICT') return fallbackDuplicate;
-    }
-    return t('genericError');
-  };
+  // null, not undefined: JSON drops undefined, and the API would keep the old value.
+  const fieldsPayload = () => ({
+    ...startPayload(),
+    health: values.health === NONE ? null : (values.health as PartnershipHealth),
+  });
 
   const handleStart = async (event: FormEvent) => {
     event.preventDefault();
     setSubmitting(true);
     setError(null);
     try {
-      await createPartnership(tenantId, partner.id, fieldsPayload());
+      await createPartnership(tenantId, partner.id, startPayload());
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('relationship.duplicateError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -557,14 +576,30 @@ function PartnershipDialog({
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, ''));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
   };
 
+  const moveTo = async (stage: PartnershipStage, reason?: string) => {
+    await updatePartnership(tenantId, partner.id, {
+      version: partnership!.version,
+      stage,
+      transitionReason: reason,
+      ...fieldsPayload(),
+    });
+    onOpenChange(false);
+    onSaved();
+  };
+
   const handleTransition = async (stage: PartnershipStage) => {
-    if (!partnership) return;
+    if (isFinalStage(stage)) {
+      setError(null);
+      setPendingStage(null);
+      setConfirmingStage(stage);
+      return;
+    }
     const needsReason = STAGES_REQUIRING_TRANSITION_REASON.includes(stage);
     if (needsReason && pendingStage !== stage) {
       setPendingStage(stage);
@@ -579,17 +614,9 @@ function PartnershipDialog({
     setSubmitting(true);
     setError(null);
     try {
-      await updatePartnership(tenantId, partner.id, {
-        version: partnership.version,
-        stage,
-        transitionReason: needsReason ? transitionReason : undefined,
-        ...fieldsPayload(),
-      });
-      setPendingStage(null);
-      onOpenChange(false);
-      onSaved();
+      await moveTo(stage, needsReason ? transitionReason : undefined);
     } catch (err) {
-      setError(errorMessage(err, ''));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -598,17 +625,7 @@ function PartnershipDialog({
   const nextStages = partnership ? VALID_PARTNERSHIP_TRANSITIONS[partnership.stage] : [];
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setValues(toRelationshipFormValues(partnership));
-          setPendingStage(null);
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')} className="max-w-lg">
         <form
           onSubmit={partnership ? handleSave : handleStart}
@@ -629,9 +646,9 @@ function PartnershipDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="ship-owner" label={t('relationship.ownerLabel')}>
               <Select
                 value={values.ownerId}
@@ -642,9 +659,9 @@ function PartnershipDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>{t('relationship.noneOption')}</SelectItem>
-                  {members.map((m) => (
+                  {pickableMembers(members, partnership?.ownerId).map((m) => (
                     <SelectItem key={m.id} value={m.id}>
-                      {m.name}
+                      {memberLabel(m)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -661,9 +678,9 @@ function PartnershipDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>{t('relationship.noneOption')}</SelectItem>
-                  {members.map((m) => (
+                  {pickableMembers(members, partnership?.sponsorId).map((m) => (
                     <SelectItem key={m.id} value={m.id}>
-                      {m.name}
+                      {memberLabel(m)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -687,7 +704,7 @@ function PartnershipDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField
               id="ship-cadence"
               label={t('relationship.cadenceLabel')}
@@ -758,10 +775,13 @@ function PartnershipDialog({
                     variant="secondary"
                     size="sm"
                     loading={submitting && pendingStage === stage}
+                    disabled={submitting}
                     onClick={() => handleTransition(stage)}
                   >
                     {pendingStage === stage
-                      ? t('relationship.confirmMoveTo', { stage: t(`relationship.stage.${stage}`) })
+                      ? t('relationship.confirmMoveTo', {
+                          stage: t(`relationship.stage.${stage}`),
+                        })
                       : t('relationship.moveTo', { stage: t(`relationship.stage.${stage}`) })}
                   </Button>
                 ))}
@@ -785,6 +805,28 @@ function PartnershipDialog({
           </DialogFooter>
         </form>
       </DialogContent>
+
+      {/* Not inside the form: a submit bubbles through React to it even from a portal. */}
+      {confirmingStage && (
+        <ConfirmDialog
+          title={t(`relationship.${FINAL_STAGES[confirmingStage]}.title`, {
+            partner: partner.displayName,
+          })}
+          description={t(`relationship.${FINAL_STAGES[confirmingStage]}.description`)}
+          confirmLabel={t(`relationship.${FINAL_STAGES[confirmingStage]}.confirm`)}
+          reason={
+            STAGES_REQUIRING_TRANSITION_REASON.includes(confirmingStage)
+              ? {
+                  label: t('relationship.transitionReasonLabel'),
+                  hint: t('relationship.transitionReasonHint'),
+                  required: true,
+                }
+              : undefined
+          }
+          onConfirm={(reason) => moveTo(confirmingStage, reason)}
+          onClose={() => setConfirmingStage(null)}
+        />
+      )}
     </Dialog>
   );
 }

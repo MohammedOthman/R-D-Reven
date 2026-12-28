@@ -295,6 +295,9 @@
   border: 1px solid var(--rv-line);
   border-radius: 18px;
 }
+.rv-metrics--five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .rv-metric {
   position: relative;
   display: flex;

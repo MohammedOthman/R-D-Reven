@@ -6,32 +6,40 @@ import {
 } from '@nestjs/common';
 
 const contributionFindFirst = vi.fn();
-const outcomeFindFirst = vi.fn();
+/** The locked outcome row, or nothing when it does not exist. */
+const lockOutcome = vi.fn();
+const outcomeUpdate = vi.fn();
+const draftOutcome = [{ status: 'DRAFT', contentEditorIds: ['user-1'] }];
 const evidenceFindFirst = vi.fn();
 const evidenceFindUnique = vi.fn();
 const evidenceCreate = vi.fn();
-const evidenceUpdate = vi.fn();
+const evidenceUpdateMany = vi.fn();
 const evidenceFileCreate = vi.fn();
 const evidenceFileFindFirst = vi.fn();
-// Stands in for prisma.$transaction([...]): the service passes the already-
-// built operations, so resolving them in order matches Prisma's contract.
-const transaction = vi.fn((ops: Promise<unknown>[]) => Promise.all(ops));
+const txClient = {
+  $queryRaw: (...args: unknown[]) => lockOutcome(...args),
+  outcome: { update: (...args: unknown[]) => outcomeUpdate(...args) },
+  evidence: {
+    findUnique: (...args: unknown[]) => evidenceFindUnique(...args),
+    create: (...args: unknown[]) => evidenceCreate(...args),
+    updateMany: (...args: unknown[]) => evidenceUpdateMany(...args),
+    findUniqueOrThrow: async () => evidence({ storageKey: 'x', checksum: 'abc' }),
+  },
+  evidenceFile: { create: (...args: unknown[]) => evidenceFileCreate(...args) },
+};
+const transaction = vi.fn((run: (tx: typeof txClient) => Promise<unknown>) => run(txClient));
 
 vi.mock('@revn/db', () => ({
   prisma: {
     contribution: { findFirst: (...args: unknown[]) => contributionFindFirst(...args) },
-    outcome: { findFirst: (...args: unknown[]) => outcomeFindFirst(...args) },
     evidence: {
       findFirst: (...args: unknown[]) => evidenceFindFirst(...args),
-      findUnique: (...args: unknown[]) => evidenceFindUnique(...args),
-      create: (...args: unknown[]) => evidenceCreate(...args),
-      update: (...args: unknown[]) => evidenceUpdate(...args),
     },
     evidenceFile: {
       create: (...args: unknown[]) => evidenceFileCreate(...args),
       findFirst: (...args: unknown[]) => evidenceFileFindFirst(...args),
     },
-    $transaction: (ops: Promise<unknown>[]) => transaction(ops),
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => transaction(run),
   },
   Prisma: { PrismaClientKnownRequestError: class extends Error {} },
 }));
@@ -55,7 +63,7 @@ function evidence(overrides: Record<string, unknown> = {}) {
 describe('EvidenceService.create — EVD-02', () => {
   beforeEach(() => {
     contributionFindFirst.mockReset();
-    outcomeFindFirst.mockReset();
+    lockOutcome.mockReset();
     evidenceCreate.mockReset();
   });
 
@@ -69,7 +77,7 @@ describe('EvidenceService.create — EVD-02', () => {
   });
 
   it('rejects when the linked outcome does not exist', async () => {
-    outcomeFindFirst.mockResolvedValue(null);
+    lockOutcome.mockResolvedValue([]);
     const service = new EvidenceService();
 
     await expect(
@@ -82,7 +90,7 @@ describe('EvidenceService.create — EVD-02', () => {
   });
 
   it('creates evidence linked directly to an outcome (INV-003)', async () => {
-    outcomeFindFirst.mockResolvedValue({ id: 'outcome-1' });
+    lockOutcome.mockResolvedValue(draftOutcome);
     evidenceCreate.mockResolvedValue(evidence());
     const service = new EvidenceService();
 
@@ -105,10 +113,11 @@ describe('EvidenceService.create — EVD-02', () => {
 describe('EvidenceService.attachFile', () => {
   beforeEach(() => {
     evidenceFindFirst.mockReset();
-    evidenceUpdate.mockReset();
+    evidenceUpdateMany.mockReset();
     evidenceFileCreate.mockReset();
     evidenceFileCreate.mockResolvedValue({});
     transaction.mockClear();
+    lockOutcome.mockReset().mockResolvedValue(draftOutcome);
   });
 
   it('rejects when the evidence already has a file (EVD-04)', async () => {
@@ -143,7 +152,7 @@ describe('EvidenceService.attachFile', () => {
 
   it('stores the file and computes a checksum server-side', async () => {
     evidenceFindFirst.mockResolvedValue(evidence());
-    evidenceUpdate.mockResolvedValue(evidence({ storageKey: 'x', checksum: 'abc' }));
+    evidenceUpdateMany.mockResolvedValue({ count: 1 });
     const service = new EvidenceService();
 
     await service.attachFile(
@@ -161,8 +170,9 @@ describe('EvidenceService.attachFile', () => {
         content: new Uint8Array(Buffer.from('hello')),
       },
     });
-    expect(evidenceUpdate).toHaveBeenCalledWith(
+    expect(evidenceUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: { id: 'evidence-1', tenantId: 'tenant-1', storageKey: null },
         data: expect.objectContaining({
           fileName: 'a.pdf',
           mimeType: 'application/pdf',
@@ -178,6 +188,7 @@ describe('EvidenceService.replace — EVD-04', () => {
     evidenceFindFirst.mockReset();
     evidenceFindUnique.mockReset();
     evidenceCreate.mockReset();
+    lockOutcome.mockReset().mockResolvedValue(draftOutcome);
   });
 
   it('rejects replacing evidence that has already been replaced', async () => {

@@ -10,3 +10,11 @@ onlyBuiltDependencies:
   - "@scarf/scarf"
   - unrs-resolver
   - argon2
+
+# Patched versions of packages only the Prisma CLI and Swagger pull in. Drop
+# each once its parent asks for a fixed version itself.
+overrides:
+  mysql2: ^3.25.0
+  effect: ^3.22.1
+  es-toolkit: ^1.53.2
+  deepmerge-ts: ^8.0.0

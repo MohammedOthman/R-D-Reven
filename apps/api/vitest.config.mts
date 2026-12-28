@@ -20,5 +20,8 @@ export default defineConfig({
     environment: 'node',
     globals: true,
     root: './',
+    // The HTTP suites boot the whole API before their first test, which takes
+    // seconds on a two-core CI machine.
+    hookTimeout: 60_000,
   },
 });

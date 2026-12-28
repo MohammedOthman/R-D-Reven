@@ -3,7 +3,10 @@
 import { apiFetch } from '../api/client';
 import type { Agreement, AgreementStatus, AgreementVersion } from './types';
 
-export function createAgreement(tenantId: string, input: { partnershipId: string; sourceRef?: string }) {
+export function createAgreement(
+  tenantId: string,
+  input: { partnershipId: string; sourceRef?: string },
+) {
   return apiFetch<{ agreement: Agreement }>(`/tenants/${tenantId}/agreements`, {
     method: 'POST',
     body: input,
@@ -13,7 +16,12 @@ export function createAgreement(tenantId: string, input: { partnershipId: string
 export function updateAgreement(
   tenantId: string,
   agreementId: string,
-  input: { version: number; status?: AgreementStatus; transitionReason?: string; sourceRef?: string },
+  input: {
+    version: number;
+    status?: AgreementStatus;
+    transitionReason?: string;
+    sourceRef?: string;
+  },
 ) {
   return apiFetch<{ agreement: Agreement }>(`/tenants/${tenantId}/agreements/${agreementId}`, {
     method: 'PATCH',
@@ -41,7 +49,7 @@ export function updateAgreementVersion(
     approvalStatus?: 'APPROVED';
     terms?: string;
     effectiveFrom?: string;
-    effectiveTo?: string;
+    effectiveTo?: string | null;
   },
 ) {
   return apiFetch<{ agreementVersion: AgreementVersion }>(

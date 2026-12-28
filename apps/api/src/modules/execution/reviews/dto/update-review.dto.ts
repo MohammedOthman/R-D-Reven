@@ -1,15 +1,7 @@
-import {
-  IsArray,
-  IsDateString,
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Min,
-  MaxLength,
-} from 'class-validator';
+import { IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRecordVersion } from '../../../../common/record-version';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 import type { ReviewNotesClassification, ReviewStage } from '@revn/db';
 
 const STAGES: ReviewStage[] = [
@@ -22,35 +14,33 @@ const STAGES: ReviewStage[] = [
 const CLASSIFICATIONS: ReviewNotesClassification[] = ['INTERNAL', 'SHAREABLE'];
 
 export class UpdateReviewDto {
-  /** The version the client last read — PRD §4.1 optimistic concurrency. */
   @ApiProperty()
-  @IsInt()
-  @Min(1)
+  @IsRecordVersion()
   version!: number;
 
   @ApiPropertyOptional({ enum: STAGES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(STAGES)
   stage?: ReviewStage;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsDateString()
+  @IsOmittable()
+  @IsRealDate()
   scheduledFor?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @MaxLength(100)
-  period?: string;
+  period?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
-  ownerId?: string;
+  ownerId?: string | null;
 
   @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
+  @IsOmittable()
   @IsArray()
   @IsUUID(undefined, { each: true })
   participantUserIds?: string[];
@@ -59,16 +49,16 @@ export class UpdateReviewDto {
   @IsOptional()
   @IsString()
   @MaxLength(10000)
-  notes?: string;
+  notes?: string | null;
 
   @ApiPropertyOptional({ enum: CLASSIFICATIONS })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(CLASSIFICATIONS)
   notesClassification?: ReviewNotesClassification;
 
   /** Required (with `stage: COMPLETED`) — REV-05/T-008's "next cadence handling." Also propagated onto the parent Partnership's own `nextReviewAt`. */
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsDateString()
+  @IsOmittable()
+  @IsRealDate()
   nextReviewAt?: string;
 }

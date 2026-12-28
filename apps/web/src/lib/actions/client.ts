@@ -40,12 +40,12 @@ export function updateAction(
     version: number;
     status?: ActionStatus;
     blockerReason?: string;
-    completionNote?: string;
+    completionNote?: string | null;
     title?: string;
-    milestoneId?: string;
-    assigneeUserId?: string;
-    assigneeExternalName?: string;
-    dueDate?: string;
+    milestoneId?: string | null;
+    assigneeUserId?: string | null;
+    assigneeExternalName?: string | null;
+    dueDate?: string | null;
   },
 ) {
   return apiFetch<{ action: Action }>(`/tenants/${tenantId}/actions/${actionId}`, {

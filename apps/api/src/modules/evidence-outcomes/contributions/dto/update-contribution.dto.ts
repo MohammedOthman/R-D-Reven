@@ -1,44 +1,35 @@
-import {
-  IsDateString,
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  Min,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRecordVersion } from '../../../../common/record-version';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 import { EVIDENCE_CLASSIFICATIONS, type EvidenceClassificationValue } from '../../classification';
 
 export class UpdateContributionDto {
-  /** The version the client last read — PRD §4.1 optimistic concurrency. */
   @ApiProperty()
-  @IsInt()
-  @Min(1)
+  @IsRecordVersion()
   version!: number;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   @MinLength(1)
   @MaxLength(100)
   type?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsDateString()
+  @IsOmittable()
+  @IsRealDate()
   observedAt?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @IsOmittable()
   @IsString()
   @MinLength(1)
   @MaxLength(4000)
   narrative?: string;
 
   @ApiPropertyOptional({ enum: EVIDENCE_CLASSIFICATIONS })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(EVIDENCE_CLASSIFICATIONS)
   classification?: EvidenceClassificationValue;
 }

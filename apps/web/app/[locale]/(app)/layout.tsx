@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { unstable_rethrow } from 'next/navigation';
 import { redirect } from '@/src/i18n/navigation';
 import { setRequestLocale } from 'next-intl/server';
 import { getCurrentUser } from '@/src/lib/auth/session';
@@ -17,6 +18,7 @@ export default async function AppLayout({
   const pilotMode = process.env.PILOT_AUTO_LOGIN === 'true';
   const [user, { tenant, role }] = await Promise.all([getCurrentUser(), getCurrentTenant()]).catch(
     (error: unknown) => {
+      unstable_rethrow(error);
       if (pilotMode) return redirect({ href: '/pilot-unavailable', locale });
       throw error;
     },

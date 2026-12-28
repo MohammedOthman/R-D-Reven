@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { Plus } from 'lucide-react';
 import {
   PageHeader,
@@ -28,7 +28,10 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createOutcome } from '@/src/lib/outcomes/client';
-import { ApiError } from '@/src/lib/api/error';
+import { FormError } from '@/src/components/FormError';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { formatAmount } from '@/src/lib/format/amount';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -64,6 +67,8 @@ export function EvidenceOutcomesContent({
   currentRole: MembershipRole;
 }) {
   const t = useTranslations('evidenceOutcomes');
+  const paging = useTablePaging();
+  const locale = useLocale();
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
   const [formOpen, setFormOpen] = useState(false);
@@ -96,7 +101,8 @@ export function EvidenceOutcomesContent({
     {
       key: 'value',
       header: t('valueHeader'),
-      render: (o) => (o.value ? `${o.value} ${o.unit ?? ''}` : '—'),
+      render: (o) =>
+        o.value === null ? '—' : <bdi>{`${formatAmount(o.value, locale)} ${o.unit ?? ''}`}</bdi>,
     },
     {
       key: 'status',
@@ -128,9 +134,10 @@ export function EvidenceOutcomesContent({
         onRowClick={(o) => router.push(`/evidence-outcomes/${o.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
+        {...paging}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <CreateOutcomeDialog
           open={formOpen}
           onOpenChange={setFormOpen}
@@ -183,6 +190,7 @@ function CreateOutcomeDialog({
   onCreated: (outcomeId: string) => void;
 }) {
   const t = useTranslations('evidenceOutcomes');
+  const apiErrorMessage = useApiErrorMessage();
   const partnerById = new Map(partners.map((p) => [p.id, p]));
   const [values, setValues] = useState<CreateFormValues>(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
@@ -212,23 +220,14 @@ function CreateOutcomeDialog({
       onOpenChange(false);
       onCreated(outcome.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setValues(EMPTY_FORM);
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>
@@ -236,7 +235,7 @@ function CreateOutcomeDialog({
             <DialogDescription>{t('createDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="outcome-partnership" label={t('partnershipLabel')}>
             <Select
@@ -300,7 +299,7 @@ function CreateOutcomeDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="outcome-value" label={t('valueLabel')}>
               <Input
                 id="outcome-value"

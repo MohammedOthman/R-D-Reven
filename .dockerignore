@@ -1,8 +1,18 @@
-node_modules
+# The Dockerfile copies the whole folder, so anything not listed here ends up
+# in the image, secrets included.
+.git
 **/node_modules
 **/.next
 **/dist
+**/coverage
+**/test-results
+**/playwright-report
+**/.turbo
+**/*.tsbuildinfo
 packages/db/generated
-.env
+**/*.log
+# Uploads kept by older local versions of the API.
+apps/api/var
 **/.env
-.git
+**/.env.*
+!**/.env.example

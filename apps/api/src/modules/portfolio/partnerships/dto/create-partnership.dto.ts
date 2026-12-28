@@ -1,5 +1,7 @@
 import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsRealDate } from '../../../../common/validators';
+import { FIELD_LIMITS } from '../../field-limits';
 
 /**
  * PORT-03: "Create relationship under partner/program with owner, sponsor,
@@ -23,18 +25,23 @@ export class CreatePartnershipDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(FIELD_LIMITS.motion)
   motion?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  @MaxLength(2000)
+  @MaxLength(FIELD_LIMITS.objective)
   objective?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  @MaxLength(100)
+  @MaxLength(FIELD_LIMITS.cadence)
   cadence?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsRealDate()
+  nextReviewAt?: string;
 }

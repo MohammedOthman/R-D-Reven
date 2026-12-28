@@ -26,7 +26,8 @@ export function useHomeChoreography(rootRef: RefObject<HTMLDivElement | null>) {
           duration: 1.05,
           smoothWheel: true,
           autoRaf: false,
-          anchors: { offset: -100 },
+          // Lenis reads scroll-margin-top itself, so home.css alone decides where a section lands.
+          anchors: true,
         });
         const update = (time: number) => lenis.raf(time * 1000);
         lenis.on('scroll', ScrollTrigger.update);

@@ -28,6 +28,10 @@ export const VALID_INITIATIVE_TRANSITIONS: Record<InitiativeStage, InitiativeSta
   CANCELLED: [],
 };
 
+/** A finished initiative takes no edits, milestones or new actions. The API enforces it. */
+export const isInitiativeClosed = (stage: InitiativeStage) =>
+  stage === 'COMPLETED' || stage === 'CANCELLED';
+
 export type InitiativeVisibility = 'PRIVATE' | 'SHAREABLE';
 export type InitiativeHealth = 'HEALTHY' | 'NEEDS_ATTENTION' | 'CRITICAL';
 export type InitiativeCompletionDisposition = 'ACHIEVED' | 'PARTIALLY_ACHIEVED' | 'NOT_ACHIEVED';

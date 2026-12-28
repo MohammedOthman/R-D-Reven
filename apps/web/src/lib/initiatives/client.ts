@@ -37,12 +37,12 @@ export function updateInitiative(
     stage?: InitiativeStage;
     lastTransitionReason?: string;
     objective?: string;
-    successMeasure?: Record<string, unknown>;
+    successMeasure?: Record<string, unknown> | null;
     visibility?: InitiativeVisibility;
-    health?: InitiativeHealth;
-    ownerId?: string;
-    startDate?: string;
-    targetDate?: string;
+    health?: InitiativeHealth | null;
+    ownerId?: string | null;
+    startDate?: string | null;
+    targetDate?: string | null;
     completionDisposition?: InitiativeCompletionDisposition;
     remainingActionsTreatment?: RemainingActionsTreatment;
     completionOverrideReason?: string;
@@ -73,8 +73,8 @@ export function updateMilestone(
     version: number;
     title?: string;
     targetDate?: string;
-    ownerId?: string;
-    completionRule?: string;
+    ownerId?: string | null;
+    completionRule?: string | null;
     completed?: boolean;
   },
 ) {

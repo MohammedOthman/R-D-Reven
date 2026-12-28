@@ -20,7 +20,7 @@ export function updatePartner(
     version: number;
     legalName?: string;
     displayName?: string;
-    segment?: string;
+    segment?: string | null;
     domains?: string[];
     status?: 'ACTIVE' | 'ARCHIVED';
   },

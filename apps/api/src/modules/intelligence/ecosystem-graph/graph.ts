@@ -6,32 +6,9 @@ import type {
   SimilarityEdge,
 } from './ecosystem-graph.types';
 import { CALCULATION_VERSION, SIMILARITY_WEIGHTS } from './ecosystem-graph.types';
-
-const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-
-/** Keep each node's k strongest edges (union) — the sparsification the source method uses. */
-export function topKUnion(edges: readonly SimilarityEdge[], k: number): SimilarityEdge[] {
-  const byNode = new Map<string, SimilarityEdge[]>();
-  for (const edge of edges) {
-    for (const node of [edge.source, edge.target]) {
-      const list = byNode.get(node) ?? [];
-      list.push(edge);
-      byNode.set(node, list);
-    }
-  }
-  const keep = new Map<string, SimilarityEdge>();
-  for (const list of byNode.values()) {
-    [...list]
-      .sort(
-        (x, y) =>
-          y.score - x.score ||
-          pairKey(x.source, x.target).localeCompare(pairKey(y.source, y.target)),
-      )
-      .slice(0, k)
-      .forEach((edge) => keep.set(pairKey(edge.source, edge.target), edge));
-  }
-  return [...keep.values()];
-}
+import { pairKey } from './coupling';
+import { layoutSteps, nodeRadius } from './layout';
+import { finish, type Steps } from './steps';
 
 /**
  * Greedy modularity optimisation (the local-moving phase of Louvain).
@@ -42,11 +19,11 @@ export function topKUnion(edges: readonly SimilarityEdge[], k: number): Similari
  * clusters (payments vs. commerce vs. government) separate. Deterministic:
  * nodes are visited in sorted order and ties keep the current community.
  */
-export function communities(
+export function* communitySteps(
   nodeIds: readonly string[],
   edges: readonly SimilarityEdge[],
   maxIterations = 50,
-): Map<string, number> {
+): Steps<Map<string, number>> {
   const order = [...nodeIds].sort();
   if (order.length === 0) return new Map();
 
@@ -105,6 +82,7 @@ export function communities(
         community.set(id, best);
         improved = true;
       }
+      yield;
     }
     if (!improved) break;
   }
@@ -119,13 +97,16 @@ export function communities(
   return result;
 }
 
+export const communities = (nodeIds: readonly string[], edges: readonly SimilarityEdge[]) =>
+  finish(communitySteps(nodeIds, edges));
+
 /** Weighted PageRank on the undirected similarity graph, normalised to sum 1. */
-export function pageRank(
+export function* pageRankSteps(
   nodeIds: readonly string[],
   edges: readonly SimilarityEdge[],
   damping = 0.85,
   iterations = 60,
-): Map<string, number> {
+): Steps<Map<string, number>> {
   const n = nodeIds.length;
   if (n === 0) return new Map();
   const index = new Map(nodeIds.map((id, i) => [id, i]));
@@ -159,128 +140,14 @@ export function pageRank(
       }
     }
     rank = next;
+    yield;
   }
   const total = rank.reduce((sum, value) => sum + value, 0) || 1;
   return new Map(nodeIds.map((id, i) => [id, rank[i]! / total]));
 }
 
-const WIDTH = 1000;
-const HEIGHT = 680;
-const PADDING = 70;
-
-/**
- * Deterministic grouped layout. Accounts in the same group sit in the same
- * sector; a short spring/repulsion pass separates overlapping nodes. The
- * result is stable across requests, which keeps the map from jumping.
- */
-export function layout(
-  nodeIds: readonly string[],
-  edges: readonly SimilarityEdge[],
-  groups: Map<string, number>,
-): Map<string, { x: number; y: number }> {
-  const ids = [...nodeIds].sort();
-  const n = ids.length;
-  if (n === 0) return new Map();
-  const groupIds = [...new Set(ids.map((id) => groups.get(id) ?? 0))].sort((a, b) => a - b);
-  const groupCount = Math.max(1, groupIds.length);
-  const positions = new Map<string, { x: number; y: number }>();
-
-  // Seed: one sector per group, members spread on an inner ring.
-  groupIds.forEach((groupId, groupIndex) => {
-    const members = ids.filter((id) => (groups.get(id) ?? 0) === groupId);
-    const sectorStart = (groupIndex / groupCount) * Math.PI * 2 - Math.PI / 2;
-    members.forEach((id, memberIndex) => {
-      const angle = sectorStart + (memberIndex / Math.max(1, members.length)) * 0.9;
-      const radius = members.length === 1 ? 0.42 : 0.48;
-      positions.set(id, {
-        x: WIDTH / 2 + Math.cos(angle) * WIDTH * radius * 0.42,
-        y: HEIGHT / 2 + Math.sin(angle) * HEIGHT * radius * 0.42,
-      });
-    });
-  });
-
-  if (n > 1) {
-    const area = (WIDTH - PADDING * 2) * (HEIGHT - PADDING * 2);
-    const k = Math.sqrt(area / n);
-    const iterations = n <= 120 ? 120 : n <= 300 ? 60 : 30;
-    for (let iteration = 0; iteration < iterations; iteration++) {
-      const temperature = (WIDTH / 12) * (1 - iteration / iterations) + 1;
-      const displacement = new Map(ids.map((id) => [id, { x: 0, y: 0 }]));
-      for (let i = 0; i < n; i++) {
-        for (let j = i + 1; j < n; j++) {
-          const a = positions.get(ids[i]!)!;
-          const b = positions.get(ids[j]!)!;
-          let dx = a.x - b.x;
-          let dy = a.y - b.y;
-          let distance = Math.hypot(dx, dy);
-          if (distance < 0.01) {
-            dx = (i - j) * 0.1 || 0.1;
-            dy = (j - i) * 0.1 || 0.1;
-            distance = Math.hypot(dx, dy);
-          }
-          const force = (k * k) / distance;
-          const ux = dx / distance;
-          const uy = dy / distance;
-          const da = displacement.get(ids[i]!)!;
-          const db = displacement.get(ids[j]!)!;
-          da.x += ux * force;
-          da.y += uy * force;
-          db.x -= ux * force;
-          db.y -= uy * force;
-        }
-      }
-      for (const edge of edges) {
-        const a = positions.get(edge.source);
-        const b = positions.get(edge.target);
-        if (!a || !b) continue;
-        const dx = a.x - b.x;
-        const dy = a.y - b.y;
-        const distance = Math.max(0.01, Math.hypot(dx, dy));
-        const force = (distance * distance) / k;
-        const ux = dx / distance;
-        const uy = dy / distance;
-        const da = displacement.get(edge.source)!;
-        const db = displacement.get(edge.target)!;
-        da.x -= ux * force * edge.score;
-        da.y -= uy * force * edge.score;
-        db.x += ux * force * edge.score;
-        db.y += uy * force * edge.score;
-      }
-      for (const id of ids) {
-        const point = positions.get(id)!;
-        const delta = displacement.get(id)!;
-        const dx = WIDTH / 2 - point.x;
-        const dy = HEIGHT / 2 - point.y;
-        const length = Math.max(0.01, Math.hypot(dx, dy));
-        delta.x += (dx / length) * k * 0.08;
-        delta.y += (dy / length) * k * 0.08;
-        const magnitude = Math.max(0.01, Math.hypot(delta.x, delta.y));
-        const step = Math.min(magnitude, temperature);
-        point.x = Math.min(
-          WIDTH - PADDING,
-          Math.max(PADDING, point.x + (delta.x / magnitude) * step),
-        );
-        point.y = Math.min(
-          HEIGHT - PADDING,
-          Math.max(PADDING, point.y + (delta.y / magnitude) * step),
-        );
-      }
-    }
-  }
-
-  const minX = Math.min(...[...positions.values()].map((p) => p.x));
-  const maxX = Math.max(...[...positions.values()].map((p) => p.x));
-  const minY = Math.min(...[...positions.values()].map((p) => p.y));
-  const maxY = Math.max(...[...positions.values()].map((p) => p.y));
-  const spanX = maxX - minX;
-  const spanY = maxY - minY;
-  for (const point of positions.values()) {
-    point.x = spanX < 1 ? WIDTH / 2 : PADDING + ((point.x - minX) / spanX) * (WIDTH - PADDING * 2);
-    point.y =
-      spanY < 1 ? HEIGHT / 2 : PADDING + ((point.y - minY) / spanY) * (HEIGHT - PADDING * 2);
-  }
-  return positions;
-}
+export const pageRank = (nodeIds: readonly string[], edges: readonly SimilarityEdge[]) =>
+  finish(pageRankSteps(nodeIds, edges));
 
 const TERM_DISPLAY: Record<string, string> = {
   ai: 'AI',
@@ -336,50 +203,71 @@ function groupLabels(
       ).slice(0, 3);
       return {
         id,
-        label: topTerms.length ? topTerms.map(displayTerm).join(' · ') : `Group ${id + 1}`,
+        // No shared words to name it by. The web app numbers it, in the reader's language.
+        label: topTerms.length ? topTerms.map(displayTerm).join(' · ') : null,
         members: members.length,
         topTerms,
       };
     });
 }
 
-export function buildGraph(
+export interface GraphOptions {
+  refreshedAt?: Date;
+  source?: 'stored' | 'computed';
+}
+
+export function* buildGraphSteps(
   accounts: readonly FeatureAccount[],
-  edges: readonly SimilarityEdge[],
-  options: { now?: Date; source?: 'stored' | 'computed' } = {},
-): EcosystemGraph {
-  const nodeIds = accounts.map((account) => account.id);
-  const groups = communities(nodeIds, edges);
-  const rank = pageRank(nodeIds, edges);
-  const positions = layout(nodeIds, edges, groups);
-  const labels = new Map(groupLabels(accounts, groups).map((group) => [group.id, group.label]));
+  unordered: readonly SimilarityEdge[],
+  options: GraphOptions = {},
+): Steps<EcosystemGraph> {
+  // Sums of fractions depend on their order. The database does not promise
+  // one, and the map must not shift because of it.
+  const edges = unordered
+    .map((edge) => ({ key: pairKey(edge.source, edge.target), edge }))
+    .sort((a, b) => (a.key < b.key ? -1 : 1))
+    .map(({ edge }) => edge);
+  const nodeIds = accounts.map((account) => account.id).sort();
+  yield;
+  const groups = yield* communitySteps(nodeIds, edges);
+  const rank = yield* pageRankSteps(nodeIds, edges);
+  const { world, positions } = yield* layoutSteps(
+    accounts.map((account) => ({ id: account.id, radius: nodeRadius(account.headcount) })),
+    edges,
+    groups,
+  );
 
   const nodes: GraphNode[] = accounts
     .map((account) => ({
       id: account.id,
       name: account.name,
-      group: groups.get(account.id) ?? 0,
+      group: groups.get(account.id)!,
       headcount: account.headcount ?? null,
       hqCity: account.hqCity ?? null,
       hqCountry: account.hqCountry ?? null,
-      centrality: rank.get(account.id) ?? 0,
-      x: positions.get(account.id)?.x ?? WIDTH / 2,
-      y: positions.get(account.id)?.y ?? HEIGHT / 2,
+      centrality: rank.get(account.id)!,
+      radius: nodeRadius(account.headcount),
+      ...positions.get(account.id)!,
     }))
     .sort((a, b) => b.centrality - a.centrality || a.name.localeCompare(b.name));
+  yield;
 
   return {
+    world,
     nodes,
-    edges: [...edges],
-    groups: groupLabels(accounts, groups).map((group) => ({
-      ...group,
-      label: labels.get(group.id) ?? group.label,
-    })),
+    edges,
+    groups: groupLabels(accounts, groups),
     provenance: {
       calculationVersion: CALCULATION_VERSION,
-      refreshedAt: (options.now ?? new Date()).toISOString(),
+      refreshedAt: (options.refreshedAt ?? new Date()).toISOString(),
       weights: { ...SIMILARITY_WEIGHTS },
       source: options.source ?? 'computed',
     },
   };
 }
+
+export const buildGraph = (
+  accounts: readonly FeatureAccount[],
+  edges: readonly SimilarityEdge[],
+  options?: GraphOptions,
+) => finish(buildGraphSteps(accounts, edges, options));

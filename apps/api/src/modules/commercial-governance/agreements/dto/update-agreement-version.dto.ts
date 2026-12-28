@@ -1,5 +1,7 @@
-import { IsDateString, IsIn, IsInt, IsOptional, IsString, Min, MaxLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { MAX_INT4 } from '../../../../common/limits';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 
 const SETTABLE_STATUSES = ['APPROVED'] as const;
 type SettableStatus = (typeof SETTABLE_STATUSES)[number];
@@ -9,11 +11,12 @@ export class UpdateAgreementVersionDto {
   @ApiProperty()
   @IsInt()
   @Min(1)
+  @Max(MAX_INT4)
   version!: number;
 
   /** Only APPROVED is settable here — DRAFT is the only other state, and a draft version is simply edited or left alone, never "rejected" as its own transition. */
   @ApiPropertyOptional({ enum: SETTABLE_STATUSES })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(SETTABLE_STATUSES)
   approvalStatus?: SettableStatus;
 
@@ -24,12 +27,12 @@ export class UpdateAgreementVersionDto {
   terms?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
-  @IsDateString()
+  @IsOmittable()
+  @IsRealDate()
   effectiveFrom?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsRealDate()
   effectiveTo?: string;
 }

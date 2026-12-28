@@ -12,6 +12,7 @@ const actionFindMany = vi.fn();
 
 vi.mock('@revn/db', () => ({
   prisma: {
+    tenant: { findUniqueOrThrow: async () => ({ timezone: 'Asia/Riyadh' }) },
     partnership: {
       count: (...args: unknown[]) => partnershipCount(...args),
       findMany: (...args: unknown[]) => partnershipFindMany(...args),
@@ -36,6 +37,7 @@ vi.mock('@revn/db', () => ({
 
 const { DashboardService } =
   await import('../src/modules/intelligence/dashboard/dashboard.service');
+const { startOfToday } = await import('../src/common/calendar-day');
 
 describe('DashboardService.get — S04 Command Center aggregation', () => {
   beforeEach(() => {
@@ -59,7 +61,7 @@ describe('DashboardService.get — S04 Command Center aggregation', () => {
     partnershipFindMany.mockResolvedValue(new Array(10).fill({ id: 'ship' }));
 
     const service = new DashboardService();
-    const result = await service.get('tenant-1');
+    const result = await service.get('tenant-1', 'OWNER');
 
     expect(result.kpis.atRiskPartnerships).toBe(25);
     expect(result.exceptions.atRiskPartnerships).toHaveLength(10);
@@ -67,7 +69,7 @@ describe('DashboardService.get — S04 Command Center aggregation', () => {
 
   it('queries active partnerships, open initiatives and pending decisions with the right filters', async () => {
     const service = new DashboardService();
-    await service.get('tenant-1');
+    await service.get('tenant-1', 'OWNER');
 
     expect(partnershipCount).toHaveBeenCalledWith(
       expect.objectContaining({ where: { tenantId: 'tenant-1', stage: 'ACTIVE' } }),
@@ -96,15 +98,27 @@ describe('DashboardService.get — S04 Command Center aggregation', () => {
     });
 
     const service = new DashboardService();
-    const result = await service.get('tenant-1');
+    const result = await service.get('tenant-1', 'OWNER');
 
     const ids = result.initiativesNeedingAttention.map((i) => i.id);
     expect(ids).toEqual(['init-1', 'init-2', 'init-3']);
   });
 
+  it('never asks for initiatives or actions on behalf of a Reviewer', async () => {
+    const result = await new DashboardService().get('tenant-1', 'REVIEWER');
+
+    expect(result.kpis.openInitiatives).toBeNull();
+    expect(result.exceptions.blockedInitiatives).toEqual([]);
+    expect(result.exceptions.blockedActions).toEqual([]);
+    expect(result.initiativesNeedingAttention).toEqual([]);
+    expect(initiativeCount).not.toHaveBeenCalled();
+    expect(initiativeFindMany).not.toHaveBeenCalled();
+    expect(actionFindMany).not.toHaveBeenCalled();
+  });
+
   it('reviews-due queries Partnership.nextReviewAt directly, not Review records', async () => {
     const service = new DashboardService();
-    await service.get('tenant-1');
+    await service.get('tenant-1', 'OWNER');
 
     expect(partnershipFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -112,8 +126,17 @@ describe('DashboardService.get — S04 Command Center aggregation', () => {
           tenantId: 'tenant-1',
           nextReviewAt: expect.objectContaining({ lte: expect.any(Date) }),
         }),
-        orderBy: { nextReviewAt: 'asc' },
+        orderBy: [{ nextReviewAt: 'asc' }, { id: 'asc' }],
       }),
     );
+  });
+});
+
+describe('startOfToday', () => {
+  it("uses the organization's calendar day, not the server's", () => {
+    // 22:30 UTC on the 23rd is already the 24th in Riyadh and still the 23rd in New York.
+    const now = new Date('2026-12-23T22:30:00Z');
+    expect(startOfToday(now, 'Asia/Riyadh')).toEqual(new Date('2026-12-24T00:00:00Z'));
+    expect(startOfToday(now, 'America/New_York')).toEqual(new Date('2026-12-23T00:00:00Z'));
   });
 });

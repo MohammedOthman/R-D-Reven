@@ -13,6 +13,8 @@ export const VALID_ACTION_TRANSITIONS: Record<ActionStatus, ActionStatus[]> = {
   CANCELLED: [],
 };
 
+export const isActionOpen = (status: ActionStatus) => VALID_ACTION_TRANSITIONS[status].length > 0;
+
 /** An Action belongs to an Initiative, a Review, or both — see docs/DECISIONS.md. */
 export interface Action {
   id: string;

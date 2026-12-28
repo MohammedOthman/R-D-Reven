@@ -20,6 +20,7 @@ import {
 import {
   Sidebar,
   TopNav,
+  UserText,
   Avatar,
   useToast,
   Dialog,
@@ -31,6 +32,7 @@ import {
 } from '@revn/ui';
 import { Link, useRouter, usePathname } from '@/src/i18n/navigation';
 import { activeNavIdFromPathname } from '@/src/lib/activeNavId';
+import { useRefresh } from '@/src/lib/use-refresh';
 import { signOut, switchPilotRole } from '@/src/lib/auth/client';
 import { pilotDestination } from '@/src/lib/auth/pilot-destination';
 import { LocaleSwitcherLink } from '@/src/components/LocaleSwitcherLink';
@@ -65,7 +67,10 @@ export function AppShell({
   const mobileNavTrigger = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [switchingRole, setSwitchingRole] = useState(false);
+  const [requestingRole, setRequestingRole] = useState(false);
+  const [refreshing, refresh] = useRefresh();
+  // The page still belongs to the previous role until the refresh arrives.
+  const switchingRole = requestingRole || refreshing;
   const activeId = activeNavIdFromPathname(pathname);
   const isAdmin = role === 'OWNER' || role === 'ADMIN';
   const isInternal = role !== 'GUEST';
@@ -181,16 +186,16 @@ export function AppShell({
 
   const handlePilotRole = async (nextRole: string) => {
     if (!['OWNER', 'EXECUTIVE', 'REVIEWER'].includes(nextRole)) return;
-    setSwitchingRole(true);
+    setRequestingRole(true);
     try {
       await switchPilotRole(nextRole as 'OWNER' | 'EXECUTIVE' | 'REVIEWER');
       const destination = pilotDestination(pathname, nextRole as MembershipRole);
       router.replace(destination, { scroll: destination !== pathname });
-      router.refresh();
+      refresh();
     } catch {
       toast({ title: t('pilot.switchError'), variant: 'error' });
     } finally {
-      setSwitchingRole(false);
+      setRequestingRole(false);
     }
   };
 
@@ -200,8 +205,8 @@ export function AppShell({
         <>
           <Avatar name={user.name} size="sm" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-white">
-              {pilotMode ? t('pilot.label') : user.name}
+            <p className="text-sm font-medium text-white">
+              <UserText>{pilotMode ? t('pilot.label') : user.name}</UserText>
             </p>
             <p className="truncate text-[13px] text-white/65">
               {pilotMode
@@ -302,9 +307,9 @@ export function AppShell({
                   className="text-muted-body hidden size-4 shrink-0 sm:block"
                   aria-hidden="true"
                 />
-                <span className="text-ink max-w-[38vw] truncate text-sm font-semibold sm:max-w-64">
+                <UserText className="text-ink max-w-[38vw] text-sm font-semibold sm:max-w-64">
                   {tenant.name}
-                </span>
+                </UserText>
                 <span className="text-muted-body hidden border-s border-[var(--border-default)] ps-3 text-sm md:block">
                   {currentPage}
                 </span>

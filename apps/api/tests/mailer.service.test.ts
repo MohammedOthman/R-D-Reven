@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { Logger } from '@nestjs/common';
 import { MailerService } from '../src/modules/identity-tenant/mail/mailer.service';
@@ -40,6 +42,25 @@ describe('MailerService', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('https://app/reset?token=t1'));
+  });
+
+  it('never logs a link in production, and says once at startup that nothing is sent', () => {
+    const unconfigured = mailer({ NODE_ENV: 'production' });
+    unconfigured.onApplicationBootstrap();
+    unconfigured.sendPasswordResetEmail('a@example.test', 'https://app/reset?token=secret');
+    unconfigured.sendInvitationEmail('a@example.test', 'https://app/accept-invite?token=secret');
+
+    expect(unconfigured.isConfigured).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('NOT sent'));
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify([error.mock.calls, warn.mock.calls])).not.toContain('secret');
+  });
+
+  it('starts quietly in development and wherever a provider is configured', () => {
+    mailer({}).onApplicationBootstrap();
+    mailer({ ...MAIL, NODE_ENV: 'production' }).onApplicationBootstrap();
+    expect(error).not.toHaveBeenCalled();
   });
 
   it('posts from/to/subject/html/text with a Bearer key when configured', async () => {
@@ -101,5 +122,32 @@ describe('validateEnv mail settings', () => {
     expect(() => validateEnv({ ...base, MAIL_API_URL: MAIL.MAIL_API_URL })).toThrow(
       /MAIL_API_URL, MAIL_API_KEY and MAIL_FROM together/,
     );
+  });
+});
+
+describe('validateEnv in production', () => {
+  const sample = readFileSync(join(__dirname, '../../../.env.example'), 'utf8').match(
+    /^JWT_ACCESS_SECRET="(.+)"$/m,
+  )![1];
+  const live = {
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://u:p@localhost:5432/db',
+    JWT_ACCESS_SECRET: 'x'.repeat(40),
+    WEB_ORIGIN: 'https://app.example.test',
+  };
+
+  it('starts without email settings', () => {
+    expect(validateEnv(live)).toMatchObject({ API_DOCS: false });
+  });
+
+  it('refuses the published sample secret, which development may use', () => {
+    expect(() => validateEnv({ ...live, JWT_ACCESS_SECRET: sample })).toThrow(/JWT_ACCESS_SECRET/);
+    expect(() =>
+      validateEnv({ ...live, NODE_ENV: 'development', JWT_ACCESS_SECRET: sample }),
+    ).not.toThrow();
+  });
+
+  it('refuses to fall back to a localhost web address', () => {
+    expect(() => validateEnv({ ...live, WEB_ORIGIN: undefined })).toThrow(/WEB_ORIGIN/);
   });
 });

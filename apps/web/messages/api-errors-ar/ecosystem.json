@@ -1,0 +1,9 @@
+{
+  "ecosystem.accountArchived": "استعد هذه الشركة قبل تعديلها.",
+  "ecosystem.accountChanged": "عدّل شخص آخر بيانات هذه الشركة. حدّث الصفحة وحاول مرة أخرى.",
+  "ecosystem.accountNotFound": "لم يُعثر على هذه الشركة.",
+  "ecosystem.domainTaken": "توجد شركة أخرى على الخريطة بالنطاق ⁨{domain}⁩.",
+  "ecosystem.exampleUnavailable": "البيانات التجريبية غير متاحة هنا.",
+  "ecosystem.mapFull": "تتسع الخريطة لعدد {limit} شركة كحد أقصى. أرشف شركة لم تعد تتابعها ثم حاول مرة أخرى.",
+  "ecosystem.restoreDomainTaken": "تستخدم شركة أخرى الآن النطاق ⁨{domain}⁩. أزله من بياناتها أولًا، ثم استعد هذه الشركة."
+}

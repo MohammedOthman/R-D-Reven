@@ -4,6 +4,8 @@
   --hm-ink: #333e63;
   --hm-muted: #596782;
   --hm-line: #dce1ed;
+  /* Bar plus its hairline: where a section must start to clear the sticky header. */
+  --hm-header: 89px;
   background: #fbfaf7;
   color: var(--hm-ink);
   font-family: var(--font-body);
@@ -24,7 +26,8 @@
 }
 .hm-page section[id],
 .hm-page main[id] {
-  scroll-margin-top: 110px;
+  /* globals.css also gives every page 1rem of scroll padding. */
+  scroll-margin-top: calc(var(--hm-header) - 1rem);
 }
 .hm-header {
   position: sticky;
@@ -158,7 +161,7 @@
   padding: 0;
   margin: 0 0 24px;
   color: #566986;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: 0.03em;
 }
 .hm-proof-points li {
@@ -204,7 +207,7 @@
   gap: 12px;
   align-items: center;
   color: #6b7180;
-  font-size: 10px;
+  font-size: 11px;
   padding-block: 10px;
 }
 .hm-scroll:hover {
@@ -253,7 +256,7 @@
   gap: 20px;
 }
 .hm-film-status {
-  font-size: 10px;
+  font-size: 11px;
   color: #aec5ff;
   display: flex;
   gap: 10px;
@@ -266,8 +269,12 @@
   border-radius: 50%;
 }
 .hm-film-meta {
-  font-size: 10px;
-  color: #7889a9;
+  font-size: 11px;
+  white-space: nowrap;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #0f1629c9;
+  color: #93a3c2;
 }
 .hm-film-copy {
   position: absolute;
@@ -344,7 +351,7 @@
   min-height: 410px;
 }
 .hm-mini {
-  font-size: 10px;
+  font-size: 12px;
   color: #8da4ff;
   letter-spacing: 0.12em;
   margin: 0 0 20px;
@@ -411,7 +418,7 @@
   position: absolute;
   bottom: 55px;
   inset-inline-start: 150px;
-  font-size: 9px;
+  font-size: 11px;
   color: #536b9c;
   letter-spacing: 0.09em;
 }
@@ -436,7 +443,7 @@
   display: flex;
   align-items: center;
   gap: 18px;
-  color: #657293;
+  color: #596782;
   text-align: start;
   font-size: 12px;
   transition:
@@ -445,8 +452,7 @@
 }
 .hm-tabs button > span {
   font-family: var(--font-label);
-  font-size: 10px;
-  opacity: 0.7;
+  font-size: 12px;
 }
 .hm-tabs button > svg {
   margin-inline-start: auto;
@@ -493,10 +499,13 @@
   color: var(--hm-blue);
 }
 .hm-text-link svg {
-  transition: transform 0.2s;
+  transition: translate 0.2s;
 }
 .hm-text-link:hover svg {
-  transform: translateX(3px);
+  translate: 3px;
+}
+html[dir='rtl'] .hm-text-link:hover svg {
+  translate: -3px;
 }
 .hm-system {
   padding-block: 96px 55px;
@@ -697,9 +706,9 @@
   gap: 20px;
   border-top: 1px solid var(--hm-line);
   padding-top: 22px;
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.04em;
-  color: #68748e;
+  color: var(--hm-muted);
 }
 
 html[lang='ar'] .hm-page {
@@ -726,9 +735,7 @@ html[lang='ar'] .hm-hero h1 {
 html[lang='ar'] .hm-hero-lead {
   line-height: 1.9;
 }
-html[lang='ar'] .hm-text-link svg,
-html[lang='ar'] .hm-workspace-link svg,
-html[lang='ar'] .hm-button svg {
+html[dir='rtl'] .hm-arrow {
   transform: scaleX(-1);
 }
 html[lang='ar'] .hm-film-copy h2 {
@@ -770,6 +777,9 @@ html[lang='ar'] .hm-film-copy h2 {
   .hm-container {
     width: calc(100% - 40px);
   }
+  .hm-page {
+    --hm-header: 75px;
+  }
   .hm-nav-row {
     height: 74px;
     gap: 20px;
@@ -804,6 +814,7 @@ html[lang='ar'] .hm-film-copy h2 {
     padding: 16px 5px;
     border-bottom: 1px solid var(--hm-line);
     display: flex;
+    align-items: center;
     justify-content: space-between;
     font-size: 14px;
   }
@@ -811,7 +822,7 @@ html[lang='ar'] .hm-film-copy h2 {
     padding-top: 46px;
   }
   .hm-eyebrow {
-    font-size: 9px;
+    font-size: 11px;
     letter-spacing: 0.12em;
     margin-bottom: 27px;
     gap: 10px;
@@ -827,11 +838,11 @@ html[lang='ar'] .hm-film-copy h2 {
     max-width: 580px;
   }
   .hm-proof-points {
-    font-size: 9px;
+    font-size: 12px;
     gap: 12px 22px;
   }
   .hm-scroll {
-    font-size: 8px;
+    font-size: 11px;
     letter-spacing: 0.07em;
     gap: 8px;
   }
@@ -857,11 +868,11 @@ html[lang='ar'] .hm-film-copy h2 {
     inset: 24px 25px auto;
   }
   .hm-film-status {
-    font-size: 8px;
+    font-size: 11px;
     letter-spacing: 0.06em;
   }
   .hm-film-meta {
-    font-size: 9px;
+    font-size: 11px;
   }
   .hm-section-heading {
     grid-template-columns: 1fr;
@@ -1030,7 +1041,7 @@ html[lang='ar'] .hm-film-copy h2 {
     font-size: 13px;
   }
   .hm-scroll {
-    font-size: 7px;
+    font-size: 11px;
     max-width: 115px;
   }
   .hm-proof-points {
@@ -1129,12 +1140,12 @@ html[lang='ar'] .hm-film-copy h2 {
   border: 1px solid #7b9fee55;
   backdrop-filter: blur(10px);
   border-radius: 7px;
-  font-size: 10px;
+  font-size: 12px;
   color: #dce6ff;
 }
 .hm-film-journey li > span {
   font-family: var(--font-label);
-  font-size: 9px;
+  font-size: 12px;
   color: #8da4ff;
 }
 .hm-film-journey svg {
@@ -1168,7 +1179,7 @@ html[lang='ar'] .hm-film-copy h2 {
   padding: 9px 11px;
   white-space: nowrap;
   font-family: var(--font-label);
-  font-size: 8px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.035em;
   border: 1px solid #bdccef;
@@ -1176,11 +1187,9 @@ html[lang='ar'] .hm-film-copy h2 {
   background: #fbfaf7eb;
   box-shadow: 0 3px 20px #2c5bff10;
   color: #526785;
-  opacity: 0.75;
   transition:
     background 0.3s,
     color 0.3s,
-    opacity 0.3s,
     box-shadow 0.3s;
 }
 .hm-scene-marker i {
@@ -1193,7 +1202,6 @@ html[lang='ar'] .hm-film-copy h2 {
   color: white;
   background: #2c5bff;
   border-color: #2c5bff;
-  opacity: 1;
   box-shadow:
     0 0 0 5px #2c5bff10,
     0 5px 24px #2c5bff28;
@@ -1239,8 +1247,8 @@ html[lang='ar'] .hm-film-copy h2 {
 }
 .hm-role-card-top > span {
   font-family: var(--font-label);
-  font-size: 8px;
-  color: #6b7f9f;
+  font-size: 11px;
+  color: var(--hm-muted);
 }
 .hm-role-card > strong {
   display: block;
@@ -1249,7 +1257,7 @@ html[lang='ar'] .hm-film-copy h2 {
   line-height: 1.5;
 }
 .hm-role-card > p {
-  font-size: 8px;
+  font-size: 11px;
   line-height: 1.6;
   color: #60708b;
   margin-top: 5px;
@@ -1294,10 +1302,10 @@ html[lang='ar'] .hm-film-copy h2 {
   inset-inline-start: 22px;
   bottom: 12px;
   font-family: var(--font-label);
-  font-size: 8px;
+  font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #62738c;
+  color: var(--hm-muted);
 }
 html[lang='ar'] .hm-film:after {
   background:
@@ -1309,10 +1317,7 @@ html[lang='ar'] .hm-team-art figcaption {
   letter-spacing: normal;
 }
 html[lang='ar'] .hm-role-card > p {
-  font-size: 9px;
-}
-html[lang='ar'] .hm-film-journey svg {
-  transform: scaleX(-1);
+  font-size: 11px;
 }
 @media (max-width: 1100px) {
   .hm-film-journey {
@@ -1322,7 +1327,7 @@ html[lang='ar'] .hm-film-journey svg {
   .hm-film-journey li {
     gap: 6px;
     padding: 8px;
-    font-size: 9px;
+    font-size: 12px;
   }
   .hm-explorer-content {
     width: 38%;
@@ -1344,7 +1349,7 @@ html[lang='ar'] .hm-film-journey svg {
     gap: 17px;
   }
   .hm-entry-note {
-    font-size: 10px;
+    font-size: 12px;
     max-width: 310px;
   }
   .hm-scroll {
@@ -1360,7 +1365,7 @@ html[lang='ar'] .hm-film-journey svg {
     gap: 7px;
   }
   .hm-film-journey li {
-    font-size: 8px;
+    font-size: 12px;
   }
   .hm-film-journey svg {
     display: none;
@@ -1379,7 +1384,7 @@ html[lang='ar'] .hm-film-journey svg {
   .hm-scene-caption {
     bottom: 13px;
     inset-inline-start: 0;
-    font-size: 8px;
+    font-size: 11px;
   }
   .hm-scene-markers .hm-scene-marker {
     display: none;
@@ -1389,7 +1394,7 @@ html[lang='ar'] .hm-film-journey svg {
     top: auto;
     bottom: 55px;
     inset-inline-start: 18%;
-    font-size: 8px;
+    font-size: 11px;
   }
   .hm-explorer-content {
     width: 100%;
@@ -1409,7 +1414,7 @@ html[lang='ar'] .hm-film-journey svg {
     font-size: 15px;
   }
   .hm-role-card > p {
-    font-size: 10px;
+    font-size: 11px;
   }
   .hm-team-art figcaption {
     bottom: 13px;
@@ -1427,7 +1432,7 @@ html[lang='ar'] .hm-film-journey svg {
   }
   .hm-film-journey li {
     padding: 6px;
-    font-size: 7px;
+    font-size: 11px;
   }
   .hm-role-card {
     width: 76%;
@@ -1464,7 +1469,7 @@ html[lang='ar'] .hm-film-journey svg {
 }
 .hm-page--motion .hm-eyebrow {
   margin-bottom: 30px;
-  font-size: 10px;
+  font-size: 11px;
 }
 .hm-page--motion .hm-scroll {
   display: none;
@@ -1485,7 +1490,7 @@ html[lang='ar'] .hm-film-journey svg {
   display: flex;
   gap: 28px;
   font-family: var(--font-label);
-  font-size: 9px;
+  font-size: 11px;
   color: #536da1;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1493,6 +1498,12 @@ html[lang='ar'] .hm-film-journey svg {
 .hm-hero-route > span {
   border-top: 1px solid #abc1f1;
   padding-top: 12px;
+}
+/* These labels sit on the illustration, so they carry some of the page colour behind them. */
+.hm-hero-route,
+.hm-scene-caption {
+  background: rgb(251 250 247 / 85%);
+  box-shadow: 0 0 0 6px rgb(251 250 247 / 85%);
 }
 
 .hm-page--motion .hm-nav-actions {
@@ -1624,7 +1635,7 @@ html[lang='ar'] .hm-page--motion .hm-film:after {
     max-width: 580px;
   }
   .hm-page--motion .hm-eyebrow {
-    font-size: 8px;
+    font-size: 11px;
     letter-spacing: 0.1em;
   }
   .hm-hero-scene {
@@ -1639,7 +1650,7 @@ html[lang='ar'] .hm-page--motion .hm-film:after {
     bottom: 20px;
     gap: 15px;
     justify-content: center;
-    font-size: 7px;
+    font-size: 11px;
   }
   .hm-page--motion .hm-nav-actions {
     gap: 14px;
@@ -1668,7 +1679,7 @@ html[lang='ar'] .hm-page--motion .hm-film:after {
   .hm-page--motion .hm-scene-caption {
     inset-inline-start: 20px;
     bottom: 0;
-    font-size: 7px;
+    font-size: 11px;
   }
   .hm-page--motion .hm-scene-marker[data-selected='true'] {
     inset-inline-start: 25%;
@@ -1690,8 +1701,12 @@ html[lang='ar'] .hm-page--motion .hm-film:after {
     height: 340px;
   }
   .hm-hero-route {
-    font-size: 6px;
+    font-size: 11px;
+    letter-spacing: 0;
     gap: 12px;
+  }
+  .hm-hero-route > span {
+    flex: 1;
   }
   .hm-page--motion .hm-explorer-scene {
     height: 330px;

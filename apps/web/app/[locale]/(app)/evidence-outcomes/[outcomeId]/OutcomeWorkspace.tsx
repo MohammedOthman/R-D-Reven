@@ -1,10 +1,10 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDate, useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { ArrowLeft, Plus, Upload, Download, ExternalLink } from 'lucide-react';
 import {
   PageHeader,
@@ -35,21 +35,31 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { updateOutcome } from '@/src/lib/outcomes/client';
-import { outcomeVerifiers } from '@/src/lib/outcomes/verifiers';
+import { outcomeContributors, outcomeVerifiers } from '@/src/lib/outcomes/verifiers';
 import { roleLabelKey } from '@/src/lib/tenant/roleLabels';
 import { createContribution } from '@/src/lib/contributions/client';
 import {
   createEvidence,
+  replaceEvidence,
   uploadEvidenceFile,
   downloadEvidenceFile,
 } from '@/src/lib/evidence/client';
-import { ApiError } from '@/src/lib/api/error';
+import { ConfirmDialog } from '@/src/components/ConfirmDialog';
+import { Fact, FactGrid } from '@/src/components/Fact';
+import { DialogOpener } from '@/src/components/DialogOpener';
+import { FormError } from '@/src/components/FormError';
+import { Parts } from '@/src/components/Parts';
+import { PersonSelect } from '@/src/components/PersonSelect';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { formatAmount } from '@/src/lib/format/amount';
+import { useRefresh } from '@/src/lib/use-refresh';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { MemberSummary } from '@/src/lib/members/types';
 import type { EvidenceClassification } from '@/src/lib/contributions/types';
 import type { Evidence } from '@/src/lib/evidence/types';
 import {
   VALID_OUTCOME_TRANSITIONS,
+  isProofOpen,
   type Outcome,
   type OutcomeStatus,
 } from '@/src/lib/outcomes/types';
@@ -68,17 +78,16 @@ const STATUS_TONE: Record<OutcomeStatus, 'neutral' | 'accent' | 'positive' | 'ca
     SUPERSEDED: 'neutral',
   };
 
-function errorMessage(err: unknown, fallback: string): string {
-  if (
-    err instanceof ApiError &&
-    (err.body.code === 'CONFLICT' ||
-      err.body.code === 'UNPROCESSABLE_ENTITY' ||
-      err.body.code === 'FORBIDDEN')
-  ) {
-    return err.body.message;
-  }
-  return fallback;
-}
+// Mirrors ALLOWED_EVIDENCE_MIME_TYPES in the API, which is what enforces it.
+const EVIDENCE_FILE_TYPES = '.pdf,.png,.jpg,.jpeg,.docx,.xlsx,.csv,.txt';
+
+// Why nothing can be added to the proof, by status. Absent while it still can.
+const LOCK_NOTE: Partial<Record<OutcomeStatus, string>> = {
+  SUBMITTED: 'proofLockedInReview',
+  VERIFIED: 'proofLockedVerified',
+  REJECTED: 'proofLockedClosed',
+  SUPERSEDED: 'proofLockedClosed',
+};
 
 export function OutcomeWorkspace({
   tenantId,
@@ -96,14 +105,18 @@ export function OutcomeWorkspace({
   currentUserId: string;
 }) {
   const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
+  const locale = useLocale();
   const t = useTranslations('evidenceOutcomes');
   const router = useRouter();
+  const [refreshing, refresh] = useRefresh();
   const canSubmit = SUBMIT_ROLES.includes(currentRole);
   // Server-enforced; mirrored here only to decide which buttons to show.
-  const canVerify =
+  const mayVerify =
     VERIFY_ROLES.includes(currentRole) &&
-    initialOutcome.createdById !== currentUserId &&
     (currentRole !== 'REVIEWER' || initialOutcome.verifierId === currentUserId);
+  const involved = outcomeContributors(initialOutcome).has(currentUserId);
+  const canVerify = mayVerify && !involved;
 
   const outcome = initialOutcome;
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -112,10 +125,32 @@ export function OutcomeWorkspace({
   const [requestMoreOpen, setRequestMoreOpen] = useState(false);
   const [contributionOpen, setContributionOpen] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [replacingId, setReplacingId] = useState<string | null>(null);
 
   const memberName = (userId: string | null) => members.find((m) => m.id === userId)?.name ?? '—';
 
   const nextStatuses = VALID_OUTCOME_TRANSITIONS[outcome.status];
+  const canAddProof = canSubmit && isProofOpen(outcome.status);
+  const evidence = outcome.evidence ?? [];
+  const replacementFor = (id: string) => evidence.find((e) => e.replacesEvidenceId === id);
+  const replacing = evidence.find((e) => e.id === replacingId);
+  const lockNote = LOCK_NOTE[outcome.status];
+  // Records verified before the app stored who did it cannot say, so they must
+  // not present the person who was asked as the one who verified.
+  const verifiedById = outcome.status === 'VERIFIED' ? outcome.verifiedById : null;
+
+  const handleRefusal = async (
+    status: 'REJECTED' | 'VERIFICATION_REQUIRED',
+    reason: string | undefined,
+  ) => {
+    await updateOutcome(tenantId, outcome.id, {
+      version: outcome.version,
+      status,
+      rejectionReason: status === 'REJECTED' ? reason : undefined,
+      verifierDisposition: status === 'VERIFICATION_REQUIRED' ? reason : undefined,
+    });
+    refresh();
+  };
 
   return (
     <div className="flex flex-col gap-8">
@@ -129,7 +164,7 @@ export function OutcomeWorkspace({
             onClick={() => router.push('/evidence-outcomes')}
             className="gap-1.5"
           >
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
             {t('backButton')}
           </Button>
         }
@@ -141,44 +176,47 @@ export function OutcomeWorkspace({
             <StatusBadge label={t(`status.${outcome.status}`)} tone={STATUS_TONE[outcome.status]} />
           </div>
 
-          <div className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('claimedResultHeader')}
-              </p>
-              <p className="text-ink">{outcome.claimedResult}</p>
-            </div>
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('valueHeader')}
-              </p>
-              <p className="text-ink">
-                {outcome.value ? `${outcome.value} ${outcome.unit ?? ''}` : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('periodLabel')}
-              </p>
-              <p className="text-ink">{outcome.period ?? '—'}</p>
-            </div>
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('verifierLabel')}
-              </p>
-              <p className="text-ink">{memberName(outcome.verifierId)}</p>
-            </div>
-          </div>
+          <FactGrid>
+            <Fact label={t('claimedResultHeader')}>{outcome.claimedResult}</Fact>
+            <Fact label={t('valueHeader')}>
+              {outcome.value === null
+                ? '—'
+                : `${formatAmount(outcome.value, locale)} ${outcome.unit ?? ''}`}
+            </Fact>
+            <Fact label={t('periodLabel')}>{outcome.period ?? '—'}</Fact>
+            {verifiedById && (
+              <Fact label={t('verifiedByLabel')}>
+                <Parts
+                  items={[
+                    memberName(verifiedById),
+                    outcome.verifiedAt && formatDate(outcome.verifiedAt),
+                  ]}
+                />
+              </Fact>
+            )}
+            {(!verifiedById || verifiedById !== outcome.verifierId) && (
+              <Fact label={t('askedToVerifyLabel')}>{memberName(outcome.verifierId)}</Fact>
+            )}
+          </FactGrid>
 
           {outcome.rejectionReason && (
             <p className="text-status-alert text-sm">
-              {t('rejectionReasonPrefix')} {outcome.rejectionReason}
+              {t('rejectionReasonPrefix')} <bdi>{outcome.rejectionReason}</bdi>
             </p>
           )}
           {outcome.verifierDisposition && outcome.status === 'VERIFICATION_REQUIRED' && (
             <p className="text-status-caution text-sm">
-              {t('verifierDispositionPrefix')} {outcome.verifierDisposition}
+              {t('verifierDispositionPrefix')} <bdi>{outcome.verifierDisposition}</bdi>
             </p>
+          )}
+
+          {outcome.verifierDisposition && outcome.status === 'VERIFIED' && (
+            <p className="text-muted-body text-sm">
+              {t('verifierNotePrefix')} <bdi>{outcome.verifierDisposition}</bdi>
+            </p>
+          )}
+          {outcome.status === 'SUBMITTED' && mayVerify && involved && (
+            <p className="text-muted-body text-sm">{t('independenceNote')}</p>
           )}
 
           {nextStatuses.length > 0 && (canSubmit || canVerify) && (
@@ -188,29 +226,54 @@ export function OutcomeWorkspace({
               </p>
               <div className="flex flex-wrap gap-2">
                 {outcome.status === 'SUBMITTED' && canSubmit && (
-                  <Button variant="secondary" size="sm" onClick={() => setSubmitOpen(true)}>
+                  <DialogOpener
+                    busy={refreshing}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setSubmitOpen(true)}
+                  >
                     {t('changeVerifierButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('SUBMITTED') && canSubmit && (
-                  <Button variant="secondary" size="sm" onClick={() => setSubmitOpen(true)}>
+                  <DialogOpener
+                    busy={refreshing}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setSubmitOpen(true)}
+                  >
                     {t('submitButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('VERIFIED') && canVerify && (
-                  <Button variant="secondary" size="sm" onClick={() => setVerifyOpen(true)}>
+                  <DialogOpener
+                    busy={refreshing}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setVerifyOpen(true)}
+                  >
                     {t('verifyButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('REJECTED') && canVerify && (
-                  <Button variant="secondary" size="sm" onClick={() => setRejectOpen(true)}>
+                  <DialogOpener
+                    busy={refreshing}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setRejectOpen(true)}
+                  >
                     {t('rejectButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
                 {nextStatuses.includes('VERIFICATION_REQUIRED') && canVerify && (
-                  <Button variant="secondary" size="sm" onClick={() => setRequestMoreOpen(true)}>
+                  <DialogOpener
+                    busy={refreshing}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setRequestMoreOpen(true)}
+                  >
                     {t('requestMoreEvidenceButton')}
-                  </Button>
+                  </DialogOpener>
                 )}
               </div>
             </div>
@@ -218,14 +281,17 @@ export function OutcomeWorkspace({
         </CardContent>
       </Card>
 
+      {lockNote && <p className="text-muted-body text-sm">{t(lockNote)}</p>}
+
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
             <CardTitle>{t('contributionsTitle')}</CardTitle>
             <CardDescription>{t('contributionsDescription')}</CardDescription>
           </div>
-          {canSubmit && outcome.status === 'DRAFT' && (
-            <Button
+          {canAddProof && (
+            <DialogOpener
+              busy={refreshing}
               size="sm"
               variant="secondary"
               onClick={() => setContributionOpen(true)}
@@ -233,7 +299,7 @@ export function OutcomeWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addContributionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -245,9 +311,18 @@ export function OutcomeWorkspace({
                 key={c.id}
                 className="rounded-md border border-[var(--border-default)] px-3 py-2"
               >
-                <p className="text-ink truncate text-sm font-medium">{c.narrative}</p>
-                <p className="text-muted-body truncate text-xs">
-                  {c.type} · {memberName(c.actorId)} · {formatDate(c.observedAt)}
+                <p className="text-ink text-sm font-medium break-words whitespace-pre-wrap">
+                  <bdi>{c.narrative}</bdi>
+                </p>
+                <p className="text-muted-body text-xs break-words">
+                  <Parts
+                    items={[
+                      c.type,
+                      memberName(c.actorId),
+                      formatDay(c.observedAt),
+                      t(`classification.${c.classification}`),
+                    ]}
+                  />
                 </p>
               </div>
             ))
@@ -261,96 +336,107 @@ export function OutcomeWorkspace({
             <CardTitle>{t('evidenceTitle')}</CardTitle>
             <CardDescription>{t('evidenceDescription')}</CardDescription>
           </div>
-          {canSubmit &&
-            (outcome.status === 'DRAFT' || outcome.status === 'VERIFICATION_REQUIRED') && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setEvidenceOpen(true)}
-                className="gap-1.5"
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                {t('addEvidenceButton')}
-              </Button>
-            )}
+          {canAddProof && (
+            <DialogOpener
+              busy={refreshing}
+              size="sm"
+              variant="secondary"
+              onClick={() => setEvidenceOpen(true)}
+              className="gap-1.5"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              {t('addEvidenceButton')}
+            </DialogOpener>
+          )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
-          {!outcome.evidence || outcome.evidence.length === 0 ? (
+          {evidence.length === 0 ? (
             <EmptyState title={t('noEvidenceTitle')} />
           ) : (
-            outcome.evidence.map((e) => (
+            evidence.map((e) => (
               <EvidenceRow
                 key={e.id}
                 tenantId={tenantId}
                 evidence={e}
-                canWrite={canSubmit}
-                onSaved={() => router.refresh()}
+                replacement={replacementFor(e.id)}
+                canWrite={canAddProof}
+                refreshing={refreshing}
+                onReplace={() => setReplacingId(e.id)}
+                onSaved={refresh}
               />
             ))
           )}
         </CardContent>
       </Card>
 
-      {canSubmit && (
+      {canSubmit && submitOpen && (
         <SubmitDialog
           open={submitOpen}
           onOpenChange={setSubmitOpen}
           tenantId={tenantId}
           outcome={outcome}
           members={members}
-          onSaved={() => router.refresh()}
+          currentUserId={currentUserId}
+          onSaved={refresh}
         />
       )}
-      {canVerify && (
+      {canVerify && verifyOpen && (
         <VerifyDialog
           open={verifyOpen}
           onOpenChange={setVerifyOpen}
           tenantId={tenantId}
           outcome={outcome}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
-      {canVerify && (
-        <ReasonDialog
-          open={rejectOpen}
-          onOpenChange={setRejectOpen}
-          tenantId={tenantId}
-          outcome={outcome}
-          status="REJECTED"
-          titleKey="rejectDialogTitle"
-          descriptionKey="rejectDialogDescription"
-          onSaved={() => router.refresh()}
+      {canVerify && rejectOpen && (
+        <ConfirmDialog
+          title={t('rejectDialogTitle')}
+          description={t('rejectDialogDescription')}
+          confirmLabel={t('rejectButton')}
+          reason={{ label: t('reasonLabel'), required: true }}
+          onConfirm={(reason) => handleRefusal('REJECTED', reason)}
+          onClose={() => setRejectOpen(false)}
         />
       )}
-      {canVerify && (
-        <ReasonDialog
-          open={requestMoreOpen}
-          onOpenChange={setRequestMoreOpen}
-          tenantId={tenantId}
-          outcome={outcome}
-          status="VERIFICATION_REQUIRED"
-          titleKey="requestMoreEvidenceDialogTitle"
-          descriptionKey="requestMoreEvidenceDialogDescription"
-          onSaved={() => router.refresh()}
+      {canVerify && requestMoreOpen && (
+        <ConfirmDialog
+          title={t('requestMoreEvidenceDialogTitle')}
+          description={t('requestMoreEvidenceDialogDescription')}
+          confirmLabel={t('requestMoreEvidenceButton')}
+          destructive={false}
+          reason={{ label: t('reasonLabel'), required: true }}
+          onConfirm={(reason) => handleRefusal('VERIFICATION_REQUIRED', reason)}
+          onClose={() => setRequestMoreOpen(false)}
         />
       )}
-      {canSubmit && outcome.status === 'DRAFT' && (
+      {canAddProof && contributionOpen && (
         <AddContributionDialog
           open={contributionOpen}
           onOpenChange={setContributionOpen}
           tenantId={tenantId}
           outcomeId={outcome.id}
           members={members}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
-      {canSubmit && (
+      {canAddProof && evidenceOpen && (
         <AddEvidenceDialog
           open={evidenceOpen}
           onOpenChange={setEvidenceOpen}
           tenantId={tenantId}
           outcomeId={outcome.id}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
+        />
+      )}
+      {canAddProof && replacing && (
+        <AddEvidenceDialog
+          open
+          onOpenChange={(open) => !open && setReplacingId(null)}
+          tenantId={tenantId}
+          outcomeId={outcome.id}
+          replaces={replacing}
+          onSaved={refresh}
         />
       )}
     </div>
@@ -363,6 +449,7 @@ function SubmitDialog({
   tenantId,
   outcome,
   members,
+  currentUserId,
   onSaved,
 }: {
   open: boolean;
@@ -370,15 +457,17 @@ function SubmitDialog({
   tenantId: string;
   outcome: Outcome;
   members: MemberSummary[];
+  currentUserId: string;
   onSaved: () => void;
 }) {
   const t = useTranslations('evidenceOutcomes');
+  const apiErrorMessage = useApiErrorMessage();
   const tRole = useTranslations();
-  const verifiers = outcomeVerifiers(members, outcome.createdById);
   const [verifierId, setVerifierId] = useState(outcome.verifierId ?? NONE);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reassigning = outcome.status === 'SUBMITTED';
+  const verifiers = outcomeVerifiers(members, outcome, reassigning ? undefined : currentUserId);
   const validVerifier = verifiers.some((member) => member.id === verifierId);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -395,7 +484,7 @@ function SubmitDialog({
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -414,11 +503,7 @@ function SubmitDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {error && (
-            <p role="alert" className="text-status-alert text-sm">
-              {error}
-            </p>
-          )}
+          <FormError message={error} />
 
           <FormField id="outcome-verifier" label={t('verifierLabel')}>
             <Select value={validVerifier ? verifierId : NONE} onValueChange={setVerifierId}>
@@ -475,6 +560,7 @@ function VerifyDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('evidenceOutcomes');
+  const apiErrorMessage = useApiErrorMessage();
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -493,7 +579,7 @@ function VerifyDialog({
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -508,7 +594,7 @@ function VerifyDialog({
             <DialogDescription>{t('verifyDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
           {!hasEvidence && <p className="text-status-alert text-sm">{t('noEvidenceWarning')}</p>}
 
           <FormField id="outcome-verify-note" label={t('verifierDispositionLabel')}>
@@ -535,88 +621,6 @@ function VerifyDialog({
   );
 }
 
-function ReasonDialog({
-  open,
-  onOpenChange,
-  tenantId,
-  outcome,
-  status,
-  titleKey,
-  descriptionKey,
-  onSaved,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  tenantId: string;
-  outcome: Outcome;
-  status: 'REJECTED' | 'VERIFICATION_REQUIRED';
-  titleKey: string;
-  descriptionKey: string;
-  onSaved: () => void;
-}) {
-  const t = useTranslations('evidenceOutcomes');
-  const [reason, setReason] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!reason.trim()) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await updateOutcome(tenantId, outcome.id, {
-        version: outcome.version,
-        status,
-        rejectionReason: status === 'REJECTED' ? reason : undefined,
-        verifierDisposition: status === 'VERIFICATION_REQUIRED' ? reason : undefined,
-      });
-      onOpenChange(false);
-      setReason('');
-      onSaved();
-    } catch (err) {
-      setError(errorMessage(err, t('genericError')));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent closeLabel={t('cancel')}>
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-          <DialogHeader>
-            <DialogTitle>{t(titleKey)}</DialogTitle>
-            <DialogDescription>{t(descriptionKey)}</DialogDescription>
-          </DialogHeader>
-
-          {error && <p className="text-status-alert text-sm">{error}</p>}
-
-          <FormField id="outcome-reason" label={t('reasonLabel')}>
-            <Textarea
-              id="outcome-reason"
-              required
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            />
-          </FormField>
-
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="ghost">
-                {t('cancel')}
-              </Button>
-            </DialogClose>
-            <Button type="submit" disabled={!reason.trim()} loading={submitting}>
-              {t('confirmButton')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function AddContributionDialog({
   open,
   onOpenChange,
@@ -633,21 +637,14 @@ function AddContributionDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('evidenceOutcomes');
+  const apiErrorMessage = useApiErrorMessage();
   const [type, setType] = useState('');
-  const [actorId, setActorId] = useState(NONE);
+  const [actorId, setActorId] = useState<string | null>(null);
   const [observedAt, setObservedAt] = useState('');
   const [narrative, setNarrative] = useState('');
   const [classification, setClassification] = useState<EvidenceClassification>('INTERNAL');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const reset = () => {
-    setType('');
-    setActorId(NONE);
-    setObservedAt('');
-    setNarrative('');
-    setClassification('INTERNAL');
-  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -658,16 +655,15 @@ function AddContributionDialog({
       await createContribution(tenantId, {
         outcomeId,
         type,
-        actorId: actorId === NONE ? undefined : actorId,
+        actorId: actorId ?? undefined,
         observedAt: new Date(observedAt).toISOString(),
         narrative,
         classification,
       });
       onOpenChange(false);
-      reset();
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -682,7 +678,7 @@ function AddContributionDialog({
             <DialogDescription>{t('addContributionDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="contribution-type" label={t('contributionTypeLabel')}>
             <Input
@@ -702,21 +698,15 @@ function AddContributionDialog({
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="contribution-actor" label={t('actorLabel')} hint={t('actorHint')}>
-              <Select value={actorId} onValueChange={setActorId}>
-                <SelectTrigger id="contribution-actor">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>{t('actorDefaultOption')}</SelectItem>
-                  {members.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <PersonSelect
+                id="contribution-actor"
+                members={members}
+                value={actorId}
+                onChange={setActorId}
+                emptyLabel={t('actorDefaultOption')}
+              />
             </FormField>
             <FormField id="contribution-observed" label={t('observedAtLabel')}>
               <DateInput
@@ -768,49 +758,64 @@ function AddEvidenceDialog({
   onOpenChange,
   tenantId,
   outcomeId,
+  replaces,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tenantId: string;
   outcomeId: string;
+  /** Set to add a newer version of this evidence. The old one stays on the record. */
+  replaces?: Evidence;
   onSaved: () => void;
 }) {
   const t = useTranslations('evidenceOutcomes');
+  const apiErrorMessage = useApiErrorMessage();
   const [source, setSource] = useState('');
   const [observedAt, setObservedAt] = useState('');
-  const [classification, setClassification] = useState<EvidenceClassification>('INTERNAL');
+  const [classification, setClassification] = useState<EvidenceClassification>(
+    replaces?.classification ?? 'INTERNAL',
+  );
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const reset = () => {
-    setSource('');
-    setObservedAt('');
-    setClassification('INTERNAL');
-    setFile(null);
-  };
+  // The record and its file are two requests. Once the record exists, trying
+  // again must only send the file, or every retry adds another record.
+  const [savedId, setSavedId] = useState<string | null>(null);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!source || !observedAt) return;
     setSubmitting(true);
     setError(null);
+    let evidenceId = savedId;
     try {
-      const { evidence } = await createEvidence(tenantId, {
-        outcomeId,
-        source,
-        observedAt: new Date(observedAt).toISOString(),
-        classification,
-      });
+      if (!evidenceId) {
+        const input = {
+          source,
+          observedAt: new Date(observedAt).toISOString(),
+          classification,
+        };
+        const { evidence } = replaces
+          ? await replaceEvidence(tenantId, replaces.id, input)
+          : await createEvidence(tenantId, { outcomeId, ...input });
+        evidenceId = evidence.id;
+        setSavedId(evidenceId);
+        onSaved();
+      }
       if (file) {
-        await uploadEvidenceFile(tenantId, evidence.id, file);
+        await uploadEvidenceFile(tenantId, evidenceId, file);
+        onSaved();
       }
       onOpenChange(false);
-      reset();
-      onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      if (!evidenceId) {
+        setError(apiErrorMessage(err, t('genericError')));
+      } else {
+        const reason = apiErrorMessage(err, '');
+        setError(reason ? `${t('evidenceSavedWithoutFile')} ${reason}` : t('fileUploadError'));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -821,16 +826,21 @@ function AddEvidenceDialog({
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>
-            <DialogTitle>{t('addEvidenceButton')}</DialogTitle>
-            <DialogDescription>{t('addEvidenceDescription')}</DialogDescription>
+            <DialogTitle>{t(replaces ? 'replaceEvidenceTitle' : 'addEvidenceButton')}</DialogTitle>
+            <DialogDescription>
+              {replaces
+                ? t('replaceEvidenceDescription', { source: replaces.source })
+                : t('addEvidenceDescription')}
+            </DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="evidence-source" label={t('sourceLabel')} hint={t('sourceHint')}>
             <Input
               id="evidence-source"
               required
+              disabled={!!savedId}
               value={source}
               onChange={(e) => setSource(e.target.value)}
             />
@@ -840,21 +850,24 @@ function AddEvidenceDialog({
             <Input
               id="evidence-file"
               type="file"
+              accept={EVIDENCE_FILE_TYPES}
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="evidence-observed" label={t('observedAtLabel')}>
               <DateInput
                 id="evidence-observed"
                 required
+                disabled={!!savedId}
                 value={observedAt}
                 onChange={(e) => setObservedAt(e.target.value)}
               />
             </FormField>
             <FormField id="evidence-classification" label={t('classificationLabel')}>
               <Select
+                disabled={!!savedId}
                 value={classification}
                 onValueChange={(value) => setClassification(value as EvidenceClassification)}
               >
@@ -876,7 +889,7 @@ function AddEvidenceDialog({
               </Button>
             </DialogClose>
             <Button type="submit" disabled={!source || !observedAt} loading={submitting}>
-              {t('create')}
+              {t(replaces ? 'replaceButton' : 'create')}
             </Button>
           </DialogFooter>
         </form>
@@ -888,16 +901,24 @@ function AddEvidenceDialog({
 function EvidenceRow({
   tenantId,
   evidence,
+  replacement,
   canWrite,
+  refreshing,
+  onReplace,
   onSaved,
 }: {
   tenantId: string;
   evidence: Evidence;
+  /** The newer evidence that took this one's place, if any did. */
+  replacement: Evidence | undefined;
   canWrite: boolean;
+  refreshing: boolean;
+  onReplace: () => void;
   onSaved: () => void;
 }) {
-  const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
   const t = useTranslations('evidenceOutcomes');
+  const apiErrorMessage = useApiErrorMessage();
   const [uploading, setUploading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -915,7 +936,7 @@ function EvidenceRow({
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      setError(errorMessage(err, t('downloadError')));
+      setError(apiErrorMessage(err, t('downloadError')));
     } finally {
       setDownloading(false);
     }
@@ -930,7 +951,7 @@ function EvidenceRow({
       await uploadEvidenceFile(tenantId, evidence.id, selected);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setUploading(false);
     }
@@ -940,18 +961,27 @@ function EvidenceRow({
     <div className="rounded-md border border-[var(--border-default)] px-3 py-2">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <p className="text-ink text-sm font-medium break-words">{evidence.source}</p>
-          <p className="text-muted-body truncate text-xs">
-            {t(`classification.${evidence.classification}`)} · {formatDate(evidence.observedAt)}
-            {evidence.fileName ? ` · ${evidence.fileName}` : ''}
+          <p className="text-ink text-sm font-medium break-words">
+            <bdi>{evidence.source}</bdi>
           </p>
-          {error && (
-            <p role="alert" className="text-status-alert text-[13px]">
-              {error}
+          <p className="text-muted-body text-xs break-words">
+            <Parts
+              items={[
+                t(`classification.${evidence.classification}`),
+                formatDay(evidence.observedAt),
+                evidence.fileName,
+              ]}
+            />
+          </p>
+          {replacement && (
+            <p className="text-muted-body text-xs break-words">
+              {t('replacedBy', { source: replacement.source })}
             </p>
           )}
+          <FormError message={error} />
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {replacement && <StatusBadge label={t('replacedBadge')} />}
           {evidence.storageKey && (
             <Button
               type="button"
@@ -975,15 +1005,21 @@ function EvidenceRow({
               {t('openSourceButton')}
             </a>
           )}
-          {canWrite && !evidence.storageKey && (
+          {canWrite && !replacement && (
+            <DialogOpener busy={refreshing} variant="ghost" size="sm" onClick={onReplace}>
+              {t('replaceButton')}
+            </DialogOpener>
+          )}
+          {canWrite && !replacement && !evidence.storageKey && (
             <label className="text-muted-body focus-within:ring-accent relative flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-3 text-sm focus-within:ring-2 hover:underline">
               <Upload className="size-3.5" aria-hidden="true" />
               {uploading ? t('uploading') : t('uploadFileButton')}
               <input
                 type="file"
+                accept={EVIDENCE_FILE_TYPES}
                 className="absolute inset-0 w-full cursor-pointer opacity-0"
                 aria-label={t('uploadFileButton')}
-                disabled={uploading}
+                disabled={uploading || refreshing}
                 onChange={(e) => handleFileSelect(e.target.files)}
               />
             </label>

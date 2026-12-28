@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import type { FormEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import {
   ArrowUpRight,
@@ -14,42 +13,34 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import {
-  Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  EmptyState,
-  FormField,
-  Input,
-  SearchInput,
-  Textarea,
-  useToast,
-} from '@revn/ui';
-import { Link, useRouter } from '@/src/i18n/navigation';
-import { ApiError } from '@/src/lib/api/error';
-import {
-  createAccount,
-  rebuildEcosystemGraph,
-  seedEcosystemExample,
-} from '@/src/lib/ecosystem/client';
-import type { EcosystemGraph, FeatureFamily, GraphNode } from '@/src/lib/ecosystem/types';
+import { Button, EmptyState, SearchInput, useToast } from '@revn/ui';
+import { Link } from '@/src/i18n/navigation';
+import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { rebuildEcosystemGraph, seedEcosystemExample } from '@/src/lib/ecosystem/client';
+import type { ArchivedAccount, EcosystemGraph, GraphNode } from '@/src/lib/ecosystem/types';
 import type { MembershipRole } from '@/src/lib/tenant/types';
+import { useRefresh } from '@/src/lib/use-refresh';
+import { CompanyActions, RestoreCompanyButton } from '@/src/components/ecosystem/CompanyActions';
+import { CompanyDialog } from '@/src/components/ecosystem/CompanyDialog';
 import { EcosystemGraphCanvas } from '@/src/components/ecosystem/EcosystemGraphCanvas';
 import {
+  FAMILY_LABEL,
   FEATURE_FAMILIES,
   companyMonogram,
   computeHubIds,
+  groupName,
   groupTone,
+  matchesGroup,
+  type GroupFilter,
 } from '@/src/components/ecosystem/ecosystem-visuals';
 import './ecosystem.css';
 
 const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
 const ADMIN_ROLES: MembershipRole[] = ['OWNER', 'ADMIN'];
+/** Rows of the directory, and group filters, shown before asking for more. */
+const PAGE_SIZE = 50;
+const GROUPS_AT_FIRST = 8;
 
 type Neighbour = {
   node: GraphNode;
@@ -57,45 +48,25 @@ type Neighbour = {
   components: EcosystemGraph['edges'][number]['components'];
 };
 
-function splitList(value: string): string[] {
-  return [
-    ...new Set(
-      value
-        .split(/[\n,]/)
-        .map((item) => item.trim())
-        .filter(Boolean),
-    ),
-  ];
-}
-
-function familyLabelKey(family: FeatureFamily): 'tools' | 'topics' | 'industry' | 'lists' {
-  switch (family) {
-    case 'technologies':
-      return 'tools';
-    case 'keywords':
-      return 'topics';
-    case 'industries':
-      return 'industry';
-    case 'lists':
-      return 'lists';
-  }
-}
-
 export function EcosystemContent({
   tenantId,
   graph,
+  archived = [],
   pilotMode,
   currentRole,
 }: {
   tenantId: string;
   graph: EcosystemGraph;
+  archived?: ArchivedAccount[];
   pilotMode: boolean;
   currentRole: MembershipRole;
 }) {
   const t = useTranslations('ecosystem');
   const locale = useLocale();
   const number = useMemo(() => new Intl.NumberFormat(locale), [locale]);
-  const router = useRouter();
+  const common = useTranslations('common');
+  const [refreshing, refresh] = useRefresh();
+  const apiErrorMessage = useApiErrorMessage();
   const { toast } = useToast();
 
   const canWrite = WRITE_ROLES.includes(currentRole);
@@ -106,10 +77,12 @@ export function EcosystemContent({
   const [comparedId, setComparedId] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [query, setQuery] = useState('');
-  const [group, setGroup] = useState<number | 'all'>('all');
+  const [group, setGroup] = useState<GroupFilter>('all');
   const [seeding, setSeeding] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [allGroupsShown, setAllGroupsShown] = useState(false);
+  const [rowsShown, setRowsShown] = useState(PAGE_SIZE);
 
   const nodeById = useMemo(
     () => new Map(graph.nodes.map((node) => [node.id, node])),
@@ -119,7 +92,24 @@ export function EcosystemContent({
     () => new Map(graph.groups.map((entry) => [entry.id, entry])),
     [graph.groups],
   );
-  const hubIds = useMemo(() => computeHubIds(graph.nodes), [graph.nodes]);
+  const hubIds = useMemo(() => computeHubIds(graph), [graph]);
+
+  // A company on its own is not a group. The rest are listed largest first.
+  const realGroups = useMemo(
+    () =>
+      graph.groups
+        .filter((entry) => entry.members > 1)
+        .sort((a, b) => b.members - a.members || a.id - b.id),
+    [graph.groups],
+  );
+  const ungrouped = graph.groups.length - realGroups.length;
+  const shownGroups = realGroups.filter(
+    (entry, rank) =>
+      allGroupsShown ||
+      rank < GROUPS_AT_FIRST ||
+      realGroups.length === GROUPS_AT_FIRST + 1 ||
+      entry.id === group,
+  );
 
   const neighboursByNode = useMemo(() => {
     const map = new Map<string, Neighbour[]>();
@@ -150,9 +140,9 @@ export function EcosystemContent({
   const normalizedQuery = query.trim().toLowerCase();
   const filteredNodes = useMemo(() => {
     return graph.nodes.filter((node) => {
-      if (group !== 'all' && node.group !== group) return false;
+      if (!matchesGroup(node, group, groupById)) return false;
       if (!normalizedQuery) return true;
-      const groupLabel = groupById.get(node.group)?.label ?? '';
+      const groupLabel = groupName(groupById.get(node.group), t);
       return (
         node.name.toLowerCase().includes(normalizedQuery) ||
         (node.hqCity?.toLowerCase().includes(normalizedQuery) ?? false) ||
@@ -160,7 +150,7 @@ export function EcosystemContent({
         groupLabel.toLowerCase().includes(normalizedQuery)
       );
     });
-  }, [graph.nodes, group, normalizedQuery, groupById]);
+  }, [graph.nodes, group, normalizedQuery, groupById, t]);
 
   const filteredIds = useMemo(() => new Set(filteredNodes.map((node) => node.id)), [filteredNodes]);
 
@@ -206,9 +196,17 @@ export function EcosystemContent({
     }
   };
 
+  const filterByText = (value: string) => {
+    setQuery(value);
+    setRowsShown(PAGE_SIZE);
+  };
+  const filterByGroup = (value: GroupFilter) => {
+    setGroup(value);
+    setRowsShown(PAGE_SIZE);
+  };
   const handleResetFilters = () => {
-    setQuery('');
-    setGroup('all');
+    filterByText('');
+    filterByGroup('all');
   };
 
   const handleSeed = async () => {
@@ -219,14 +217,14 @@ export function EcosystemContent({
         title: t('seedSuccessTitle'),
         description: t('seedSuccessDescription', {
           accounts: result.accounts,
-          edges: result.edges,
+          connections: result.edges,
         }),
       });
-      router.refresh();
-    } catch {
+      refresh();
+    } catch (error) {
       toast({
         title: t('seedErrorTitle'),
-        description: t('seedErrorDescription'),
+        description: apiErrorMessage(error, t('seedErrorDescription')),
         variant: 'error',
       });
     } finally {
@@ -242,14 +240,14 @@ export function EcosystemContent({
         title: t('refreshSuccessTitle'),
         description: t('refreshSuccessDescription', {
           accounts: result.accounts,
-          edges: result.edges,
+          connections: result.edges,
         }),
       });
-      router.refresh();
-    } catch {
+      refresh();
+    } catch (error) {
       toast({
         title: t('refreshErrorTitle'),
-        description: t('refreshErrorDescription'),
+        description: apiErrorMessage(error, t('refreshErrorDescription')),
         variant: 'error',
       });
     } finally {
@@ -257,13 +255,9 @@ export function EcosystemContent({
     }
   };
 
-  const updatedAt = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(
-        new Date(graph.provenance.refreshedAt),
-      ),
-    [locale, graph.provenance.refreshedAt],
-  );
+  // Busy until the new map is on the page, not only until the API has answered.
+  const updating = rebuilding || refreshing;
+  const updatedAt = useWorkspaceDate()(graph.provenance.refreshedAt);
 
   const comparedSignals = useMemo(() => {
     if (!comparedNeighbour) return [];
@@ -303,13 +297,13 @@ export function EcosystemContent({
                   type="button"
                   className="eco-btn-hero-secondary"
                   onClick={handleRebuild}
-                  disabled={rebuilding}
+                  disabled={updating}
                 >
                   <RefreshCw
-                    className={`size-4 ${rebuilding ? 'animate-spin' : ''}`}
+                    className={`size-4 ${updating ? 'animate-spin' : ''}`}
                     aria-hidden="true"
                   />
-                  {rebuilding ? t('refreshing') : t('refreshAction')}
+                  {updating ? t('refreshing') : t('refreshAction')}
                 </button>
               )}
               {canSeed && (
@@ -317,7 +311,7 @@ export function EcosystemContent({
                   type="button"
                   className="eco-btn-hero-secondary"
                   onClick={handleSeed}
-                  disabled={seeding}
+                  disabled={seeding || refreshing}
                 >
                   <Sparkles className="size-4" aria-hidden="true" />
                   {seeding ? t('seeding') : t('seedAction')}
@@ -339,7 +333,7 @@ export function EcosystemContent({
               <span className="eco-metric-label">{t('metricConnections')}</span>
             </div>
             <div className="eco-metric-cell">
-              <span className="eco-metric-value">{number.format(graph.groups.length)}</span>
+              <span className="eco-metric-value">{number.format(realGroups.length)}</span>
               <span className="eco-metric-label">{t('metricGroups')}</span>
             </div>
           </div>
@@ -378,8 +372,8 @@ export function EcosystemContent({
               <div className="eco-search-wrap">
                 <SearchInput
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onClear={() => setQuery('')}
+                  onChange={(event) => filterByText(event.target.value)}
+                  onClear={() => filterByText('')}
                   placeholder={t('searchPlaceholder')}
                   aria-label={t('searchPlaceholder')}
                 />
@@ -406,12 +400,12 @@ export function EcosystemContent({
                 type="button"
                 className="eco-group-pill"
                 aria-pressed={group === 'all'}
-                onClick={() => setGroup('all')}
+                onClick={() => filterByGroup('all')}
               >
                 <span>{t('allGroups')}</span>
                 <span className="eco-group-count">{number.format(graph.nodes.length)}</span>
               </button>
-              {graph.groups.map((entry) => {
+              {shownGroups.map((entry) => {
                 const tone = groupTone(entry.id);
                 return (
                   <button
@@ -419,18 +413,41 @@ export function EcosystemContent({
                     type="button"
                     className="eco-group-pill"
                     aria-pressed={group === entry.id}
-                    onClick={() => setGroup(entry.id)}
+                    onClick={() => filterByGroup(entry.id)}
                   >
                     <span
                       className="eco-group-dot"
                       style={{ backgroundColor: tone.dot }}
                       aria-hidden="true"
                     />
-                    <span>{entry.label}</span>
+                    <bdi>{groupName(entry, t)}</bdi>
                     <span className="eco-group-count">{number.format(entry.members)}</span>
                   </button>
                 );
               })}
+              {ungrouped > 0 && (
+                <button
+                  type="button"
+                  className="eco-group-pill"
+                  aria-pressed={group === 'ungrouped'}
+                  onClick={() => filterByGroup('ungrouped')}
+                >
+                  <span>{t('ungrouped')}</span>
+                  <span className="eco-group-count">{number.format(ungrouped)}</span>
+                </button>
+              )}
+              {(allGroupsShown || shownGroups.length < realGroups.length) && (
+                <button
+                  type="button"
+                  className="eco-reset-link"
+                  aria-expanded={allGroupsShown}
+                  onClick={() => setAllGroupsShown((shown) => !shown)}
+                >
+                  {allGroupsShown
+                    ? t('fewerGroups')
+                    : t('moreGroups', { count: realGroups.length - shownGroups.length })}
+                </button>
+              )}
             </div>
           </div>
 
@@ -456,14 +473,16 @@ export function EcosystemContent({
                     <div className="eco-inspector-header">
                       <span
                         className="eco-monogram-badge"
-                        style={{ backgroundColor: groupTone(selected.group).fill }}
+                        style={toneStyle(selected.group)}
                         aria-hidden="true"
                       >
                         {companyMonogram(selected.name)}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="eco-inspector-title-row">
-                          <h2 className="eco-inspector-title">{selected.name}</h2>
+                          <h2 className="eco-inspector-title" dir="auto">
+                            {selected.name}
+                          </h2>
                           {isKeyHub && (
                             <span className="eco-hub-badge" title={t('wellConnectedHint')}>
                               {t('wellConnected')}
@@ -471,14 +490,33 @@ export function EcosystemContent({
                           )}
                         </div>
                         <p className="eco-inspector-meta">
-                          {selectedGroup?.label ?? `${t('group')} ${selected.group + 1}`}
-                          {selected.headcount
-                            ? ` · ${t('employees', { count: selected.headcount })}`
-                            : ''}
-                          {selected.hqCity ? ` · ${selected.hqCity}` : ''}
+                          <bdi>{groupName(selectedGroup, t)}</bdi>
+                          {selected.headcount ? (
+                            <>
+                              {' · '}
+                              <bdi className="whitespace-nowrap">
+                                {t('employees', { count: selected.headcount })}
+                              </bdi>
+                            </>
+                          ) : null}
+                          {selected.hqCity ? (
+                            <>
+                              {' · '}
+                              <bdi>{selected.hqCity}</bdi>
+                            </>
+                          ) : null}
                         </p>
                       </div>
                     </div>
+                    {canWrite && (
+                      <div className="eco-actions-row">
+                        <CompanyActions
+                          key={selected.id}
+                          tenantId={tenantId}
+                          company={{ id: selected.id }}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   {/* Closest Matches List */}
@@ -501,7 +539,9 @@ export function EcosystemContent({
                                 onClick={() => setComparedId(neighbour.node.id)}
                               >
                                 <span className="eco-match-select-top">
-                                  <span className="eco-match-name">{neighbour.node.name}</span>
+                                  <span className="eco-match-name" dir="auto">
+                                    {neighbour.node.name}
+                                  </span>
                                   <span className="eco-match-pct">
                                     {t('match', { score: scorePct })}
                                   </span>
@@ -542,7 +582,7 @@ export function EcosystemContent({
                       <p className="eco-section-label">{t('whatTheyShare')}</p>
                       <div className="eco-compare-head">
                         <p className="eco-compare-pair">
-                          {selected.name} ↔ {comparedNeighbour.node.name}
+                          <bdi>{selected.name}</bdi> ↔ <bdi>{comparedNeighbour.node.name}</bdi>
                         </p>
                         <span className="eco-match-pct">
                           {t('match', { score: Math.round(comparedNeighbour.score * 100) })}
@@ -554,7 +594,7 @@ export function EcosystemContent({
                           return (
                             <div key={component.family} className="eco-signal-row">
                               <div className="eco-signal-row-head">
-                                <span>{t(familyLabelKey(component.family))}</span>
+                                <span>{t(FAMILY_LABEL[component.family])}</span>
                                 <span className="eco-signal-row-pct">
                                   {t('signalScore', { score: signalPct })}
                                 </span>
@@ -568,7 +608,7 @@ export function EcosystemContent({
                               {component.evidence.length > 0 && (
                                 <div className="eco-chips">
                                   {component.evidence.map((item) => (
-                                    <span key={item} className="eco-chip">
+                                    <span key={item} className="eco-chip" dir="auto">
                                       {item}
                                     </span>
                                   ))}
@@ -634,7 +674,7 @@ export function EcosystemContent({
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredNodes.map((node) => {
+                    {filteredNodes.slice(0, rowsShown).map((node) => {
                       const closestNeighbour = (neighboursByNode.get(node.id) ?? [])[0];
                       const matchPct = closestNeighbour
                         ? Math.round(closestNeighbour.score * 100)
@@ -645,7 +685,6 @@ export function EcosystemContent({
                         <tr
                           key={node.id}
                           className={isRowSelected ? 'eco-row-selected' : undefined}
-                          aria-selected={isRowSelected}
                           data-selected={isRowSelected ? 'true' : 'false'}
                           onClick={() => handleSelectCompany(node.id)}
                         >
@@ -653,15 +692,29 @@ export function EcosystemContent({
                             <div className="eco-table-company">
                               <span
                                 className="eco-monogram-badge eco-monogram-badge--sm"
-                                style={{ backgroundColor: tone.fill }}
+                                style={toneStyle(node.group)}
                                 aria-hidden="true"
                               >
                                 {companyMonogram(node.name)}
                               </span>
                               <div>
-                                <span className="eco-table-company-name">{node.name}</span>
+                                {/* The same choice as clicking the row or the map, for the keyboard. */}
+                                <button
+                                  type="button"
+                                  className="eco-table-company-name"
+                                  dir="auto"
+                                  aria-pressed={isRowSelected}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    handleSelectCompany(node.id);
+                                  }}
+                                >
+                                  {node.name}
+                                </button>
                                 {node.hqCity && (
-                                  <span className="eco-table-company-city">{node.hqCity}</span>
+                                  <span className="eco-table-company-city">
+                                    <bdi>{node.hqCity}</bdi>
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -673,14 +726,15 @@ export function EcosystemContent({
                                 style={{ backgroundColor: tone.dot }}
                                 aria-hidden="true"
                               />
-                              {groupById.get(node.group)?.label ??
-                                `${t('group')} ${node.group + 1}`}
+                              <bdi>{groupName(groupById.get(node.group), t)}</bdi>
                             </span>
                           </td>
                           <td className="text-muted-body tabular-nums">
                             {node.headcount ? number.format(node.headcount) : '—'}
                           </td>
-                          <td className="text-muted-body">{closestNeighbour?.node.name ?? '—'}</td>
+                          <td className="text-muted-body">
+                            {closestNeighbour ? <bdi>{closestNeighbour.node.name}</bdi> : '—'}
+                          </td>
                           <td>
                             {matchPct !== null ? (
                               <div className="eco-inline-match">
@@ -716,6 +770,17 @@ export function EcosystemContent({
                     })}
                   </tbody>
                 </table>
+                {filteredNodes.length > rowsShown && (
+                  <div className="eco-table-more">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setRowsShown((shown) => shown + PAGE_SIZE)}
+                    >
+                      {common('showMore', { remaining: filteredNodes.length - rowsShown })}
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -724,17 +789,29 @@ export function EcosystemContent({
         </>
       )}
 
-      {canWrite && (
-        <AddAccountDialog
-          open={addOpen}
-          onOpenChange={setAddOpen}
+      {canWrite && archived.length > 0 && (
+        <details className="eco-archived">
+          <summary>{t('archive.listTitle', { count: archived.length })}</summary>
+          <ul>
+            {archived.map((account) => (
+              <li key={account.id}>
+                <Link href={`/ecosystem/accounts/${account.id}`} className="eco-archived-name">
+                  <bdi>{account.name}</bdi>
+                </Link>
+                <RestoreCompanyButton tenantId={tenantId} account={account} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {canWrite && addOpen && (
+        <CompanyDialog
           tenantId={tenantId}
-          onAdded={(createdId) => {
-            if (createdId) {
-              setSelectedId(createdId);
-              setComparedId(null);
-            }
-            router.refresh();
+          onClose={() => setAddOpen(false)}
+          onSaved={(id) => {
+            handleSelectCompany(id);
+            refresh();
           }}
         />
       )}
@@ -742,196 +819,7 @@ export function EcosystemContent({
   );
 }
 
-function AddAccountDialog({
-  open,
-  onOpenChange,
-  tenantId,
-  onAdded,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  tenantId: string;
-  onAdded: (createdId?: string) => void;
-}) {
-  const t = useTranslations('ecosystem');
-  const { toast } = useToast();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    name: '',
-    domain: '',
-    headcount: '',
-    hqCity: '',
-    hqCountry: '',
-    parentName: '',
-    technologies: '',
-    keywords: '',
-    industryCodes: '',
-    lists: '',
-  });
-
-  const update = (key: keyof typeof form) => (value: string) =>
-    setForm((current) => ({ ...current, [key]: value }));
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!form.name.trim()) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const response = await createAccount(tenantId, {
-        name: form.name.trim(),
-        domain: form.domain.trim() || undefined,
-        headcount: form.headcount ? Number(form.headcount) : undefined,
-        hqCity: form.hqCity.trim() || undefined,
-        hqCountry: form.hqCountry.trim() || undefined,
-        parentName: form.parentName.trim() || undefined,
-        technologies: splitList(form.technologies),
-        keywords: splitList(form.keywords),
-        industryCodes: splitList(form.industryCodes),
-        lists: splitList(form.lists),
-      });
-      toast({
-        title: t('addedTitle'),
-        description: t('addedDescription'),
-      });
-      setForm({
-        name: '',
-        domain: '',
-        headcount: '',
-        hqCity: '',
-        hqCountry: '',
-        parentName: '',
-        technologies: '',
-        keywords: '',
-        industryCodes: '',
-        lists: '',
-      });
-      onOpenChange(false);
-      onAdded(response?.account?.id);
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.body.code === 'CONFLICT') {
-        setError(t('conflictError'));
-      } else {
-        setError(t('genericError'));
-      }
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{t('add.title')}</DialogTitle>
-          <DialogDescription>{t('add.description')}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField id="account-name" label={t('add.nameLabel')} required>
-              <Input
-                id="account-name"
-                value={form.name}
-                onChange={(event) => update('name')(event.target.value)}
-                autoFocus
-              />
-            </FormField>
-            <FormField id="account-domain" label={t('add.domainLabel')} hint={t('add.domainHint')}>
-              <Input
-                id="account-domain"
-                value={form.domain}
-                onChange={(event) => update('domain')(event.target.value)}
-                placeholder="acme.com"
-              />
-            </FormField>
-            <FormField id="account-headcount" label={t('add.headcountLabel')}>
-              <Input
-                id="account-headcount"
-                inputMode="numeric"
-                value={form.headcount}
-                onChange={(event) => update('headcount')(event.target.value)}
-              />
-            </FormField>
-            <FormField id="account-parent" label={t('add.parentLabel')}>
-              <Input
-                id="account-parent"
-                value={form.parentName}
-                onChange={(event) => update('parentName')(event.target.value)}
-              />
-            </FormField>
-            <FormField id="account-hq-city" label={t('add.hqCityLabel')}>
-              <Input
-                id="account-hq-city"
-                value={form.hqCity}
-                onChange={(event) => update('hqCity')(event.target.value)}
-              />
-            </FormField>
-            <FormField id="account-hq-country" label={t('add.hqCountryLabel')}>
-              <Input
-                id="account-hq-country"
-                value={form.hqCountry}
-                onChange={(event) => update('hqCountry')(event.target.value)}
-              />
-            </FormField>
-          </div>
-          <FormField
-            id="account-technologies"
-            label={t('add.technologiesLabel')}
-            hint={t('add.technologiesHint')}
-          >
-            <Textarea
-              id="account-technologies"
-              rows={2}
-              value={form.technologies}
-              onChange={(event) => update('technologies')(event.target.value)}
-            />
-          </FormField>
-          <FormField
-            id="account-keywords"
-            label={t('add.keywordsLabel')}
-            hint={t('add.keywordsHint')}
-          >
-            <Textarea
-              id="account-keywords"
-              rows={2}
-              value={form.keywords}
-              onChange={(event) => update('keywords')(event.target.value)}
-            />
-          </FormField>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <FormField
-              id="account-industries"
-              label={t('add.industriesLabel')}
-              hint={t('add.industriesHint')}
-            >
-              <Input
-                id="account-industries"
-                value={form.industryCodes}
-                onChange={(event) => update('industryCodes')(event.target.value)}
-              />
-            </FormField>
-            <FormField id="account-lists" label={t('add.listsLabel')} hint={t('add.listsHint')}>
-              <Input
-                id="account-lists"
-                value={form.lists}
-                onChange={(event) => update('lists')(event.target.value)}
-              />
-            </FormField>
-          </div>
-          {error && <p className="text-status-alert text-sm">{error}</p>}
-          <DialogFooter className="mt-2 flex items-center justify-end gap-2">
-            <DialogClose asChild>
-              <Button type="button" variant="secondary">
-                {t('add.cancel')}
-              </Button>
-            </DialogClose>
-            <Button type="submit" loading={saving} disabled={!form.name.trim()}>
-              {saving ? t('add.saving') : t('add.save')}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
+function toneStyle(group: number) {
+  const { fill, ink } = groupTone(group);
+  return { backgroundColor: fill, color: ink };
 }

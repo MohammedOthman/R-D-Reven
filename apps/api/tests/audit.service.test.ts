@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 const auditEventCreate = vi.fn();
 const auditEventFindMany = vi.fn();
 const auditEventFindFirst = vi.fn();
+const auditEventCount = vi.fn();
 
 vi.mock('@revn/db', () => ({
   prisma: {
@@ -10,6 +11,7 @@ vi.mock('@revn/db', () => ({
       create: (...args: unknown[]) => auditEventCreate(...args),
       findMany: (...args: unknown[]) => auditEventFindMany(...args),
       findFirst: (...args: unknown[]) => auditEventFindFirst(...args),
+      count: (...args: unknown[]) => auditEventCount(...args),
     },
   },
 }));
@@ -181,6 +183,7 @@ describe('exportAuditEventsCsv — AUD-03 / RPT-02 / T-022', () => {
   beforeEach(() => {
     auditEventFindMany.mockReset();
     auditEventCreate.mockReset();
+    auditEventCount.mockReset().mockResolvedValue(1);
   });
 
   it('produces a CSV row per event, including flattened before/after JSON', async () => {
@@ -206,10 +209,25 @@ describe('exportAuditEventsCsv — AUD-03 / RPT-02 / T-022', () => {
 
     expect(recordCount).toBe(1);
     const lines = csv.split('\n');
-    expect(lines[0]).toBe('Time,Actor ID,Action,Object Type,Object ID,Correlation ID,Before,After');
+    expect(lines[0]).toBe(
+      '\ufeffTime,Actor ID,Action,Object Type,Object ID,Correlation ID,Before,After',
+    );
     expect(lines[1]).toBe(
       '2026-01-01T00:00:00.000Z,user-1,outcome_verified,Outcome,outcome-1,corr-1,"{""status"":""SUBMITTED""}","{""status"":""VERIFIED""}"',
     );
+  });
+
+  it('refuses, with the limit, an export it could only cut short', async () => {
+    auditEventCount.mockResolvedValue(50_001);
+
+    await expect(
+      exportAuditEventsCsv('tenant-1', {}, { role: 'OWNER', userId: 'user-1' }),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { reason: 'audit.exportTooLarge', params: { limit: 50_000 } },
+    });
+    expect(auditEventFindMany).not.toHaveBeenCalled();
+    expect(auditEventCreate).not.toHaveBeenCalled();
   });
 
   it('forces Manager to their own actor scope, same as the search endpoint', async () => {

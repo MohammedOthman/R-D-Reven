@@ -8,6 +8,8 @@ import { XCircle } from 'lucide-react';
 import { Card, CardContent, FormField, Input, Button } from '@revn/ui';
 import { Link, useRouter } from '@/src/i18n/navigation';
 import { acceptInvite } from '@/src/lib/auth/client';
+import { hasCode, useAccountForm } from '@/src/lib/auth/use-account-form';
+import { FormError } from '@/src/components/FormError';
 import { roleLabelKey } from '@/src/lib/tenant/roleLabels';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 
@@ -29,8 +31,12 @@ export function AcceptInviteForm({
   const router = useRouter();
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [accountExists, setAccountExists] = useState(false);
+  const form = useAccountForm({
+    name: { id: 'invite-name', apiField: 'name', rule: 'name' },
+    password: { id: 'invite-password', apiField: 'password', rule: 'newPassword' },
+  });
+  const { submitting, fieldErrors } = form;
 
   if (!token || !preview) {
     return (
@@ -51,15 +57,18 @@ export function AcceptInviteForm({
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    setSubmitting(true);
-    setError(null);
+    if (!form.begin({ name, password })) return;
+    setAccountExists(false);
     try {
-      await acceptInvite({ token, name, password });
+      await acceptInvite({ token, name: name.trim(), password });
       router.replace('/workspace');
       router.refresh();
-    } catch {
-      setError(t('genericError'));
-      setSubmitting(false);
+    } catch (error) {
+      const exists = hasCode(error, 'CONFLICT');
+      setAccountExists(exists);
+      if (exists) form.fail(error, t('accountExists'));
+      else if (hasCode(error, 'UNAUTHENTICATED', 'NOT_FOUND')) form.fail(error, t('genericError'));
+      else form.fail(error, t('requestFailed'));
     }
   };
 
@@ -72,7 +81,8 @@ export function AcceptInviteForm({
           </span>
           <h1 className="font-display text-ink text-xl font-extrabold">{t('title')}</h1>
           <p className="font-body text-muted-body text-sm">
-            {t('description', {
+            {t.rich('description', {
+              name: (chunks) => <bdi>{chunks}</bdi>,
               tenant: preview.tenantName,
               role: tRole(roleLabelKey(preview.role as MembershipRole)),
             })}
@@ -84,11 +94,12 @@ export function AcceptInviteForm({
             <Input id="invite-email" type="email" value={preview.email} disabled readOnly />
           </FormField>
 
-          <FormField id="invite-name" label={t('nameLabel')}>
+          <FormField id="invite-name" label={t('nameLabel')} error={fieldErrors.name}>
             <Input
               id="invite-name"
               autoComplete="name"
               required
+              invalid={!!fieldErrors.name}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -98,7 +109,7 @@ export function AcceptInviteForm({
             id="invite-password"
             label={t('passwordLabel')}
             hint={t('passwordHint')}
-            error={error ?? undefined}
+            error={fieldErrors.password}
           >
             <PasswordInput
               id="invite-password"
@@ -106,11 +117,18 @@ export function AcceptInviteForm({
               autoComplete="new-password"
               minLength={12}
               required
-              invalid={!!error}
+              invalid={!!fieldErrors.password}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
           </FormField>
+
+          <FormError message={form.formError} />
+          {accountExists && (
+            <Link href="/sign-in" className="text-accent text-sm font-medium hover:underline">
+              {t('goToSignIn')}
+            </Link>
+          )}
 
           <Button type="submit" loading={submitting} className="w-full">
             {submitting ? t('submitting') : t('submit')}

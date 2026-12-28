@@ -30,11 +30,11 @@ export function updateDecision(
     version: number;
     status?: 'APPROVED' | 'REJECTED';
     approvalNote?: string;
-    type?: string;
-    alternatives?: string;
+    type?: string | null;
+    alternatives?: string | null;
     rationale?: string;
     effectiveDate?: string;
-    impact?: string;
+    impact?: string | null;
   },
 ) {
   return apiFetch<{ decision: Decision }>(`/tenants/${tenantId}/decisions/${decisionId}`, {

@@ -2,12 +2,15 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma, prisma, type Initiative, type InitiativeStage } from '@revn/db';
+import { toDate } from '../../../common/calendar-day';
+import { withReason } from '../../../common/reason';
+import { assertActiveMembers } from '../../../common/tenant-checks';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
+import { assertInitiativeOpen, initiativeNotFound, partnershipNotFound } from '../parents';
 import { toCsv } from '../../../common/csv';
 
 export interface CreateInitiativeInput {
@@ -20,17 +23,18 @@ export interface CreateInitiativeInput {
   targetDate?: string;
 }
 
+/** On the clearable fields `null` removes the value and `undefined` leaves it alone. */
 export interface UpdateInitiativeInput {
   version: number;
   stage?: InitiativeStage;
   lastTransitionReason?: string;
   objective?: string;
-  successMeasure?: Record<string, unknown>;
+  successMeasure?: Record<string, unknown> | null;
   visibility?: string;
-  health?: string;
-  ownerId?: string;
-  startDate?: string;
-  targetDate?: string;
+  health?: string | null;
+  ownerId?: string | null;
+  startDate?: string | null;
+  targetDate?: string | null;
   completionDisposition?: string;
   remainingActionsTreatment?: string;
   completionOverrideReason?: string;
@@ -54,6 +58,23 @@ const VALID_TRANSITIONS: Record<InitiativeStage, InitiativeStage[]> = {
   CANCELLED: [],
 };
 
+/** Units alone, or fields left blank, measure nothing. */
+function hasSuccessMeasure(measure: unknown): boolean {
+  const { type, target } = (measure ?? {}) as { type?: unknown; target?: unknown };
+  return [type, target].some((value) => String(value ?? '').trim() !== '');
+}
+
+function assertDatesInOrder(
+  startDate: Date | null | undefined,
+  targetDate: Date | null | undefined,
+): void {
+  if (startDate && targetDate && startDate > targetDate) {
+    throw new UnprocessableEntityException(
+      withReason('execution.startAfterTarget', 'The start date must not be after the target date.'),
+    );
+  }
+}
+
 @Injectable()
 export class InitiativesService {
   private readonly logger = new Logger(InitiativesService.name);
@@ -61,7 +82,7 @@ export class InitiativesService {
   list(tenantId: string, partnershipId?: string): Promise<Initiative[]> {
     return prisma.initiative.findMany({
       where: { tenantId, ...(partnershipId ? { partnershipId } : {}) },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
   }
 
@@ -136,13 +157,11 @@ export class InitiativesService {
     const initiative = await prisma.initiative.findFirst({
       where: { id: initiativeId, tenantId },
       include: {
-        milestones: { orderBy: { order: 'asc' } },
-        actions: { orderBy: { createdAt: 'asc' } },
+        milestones: { orderBy: [{ order: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] },
+        actions: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
       },
     });
-    if (!initiative) {
-      throw new NotFoundException('Initiative not found.');
-    }
+    if (!initiative) throw initiativeNotFound();
     return initiative;
   }
 
@@ -150,9 +169,7 @@ export class InitiativesService {
     const initiative = await prisma.initiative.findFirst({
       where: { id: initiativeId, tenantId },
     });
-    if (!initiative) {
-      throw new NotFoundException('Initiative not found.');
-    }
+    if (!initiative) throw initiativeNotFound();
     return initiative;
   }
 
@@ -164,20 +181,22 @@ export class InitiativesService {
     const partnership = await prisma.partnership.findFirst({
       where: { id: input.partnershipId, tenantId },
     });
-    if (!partnership) {
-      throw new NotFoundException('Partnership not found.');
-    }
+    if (!partnership) throw partnershipNotFound();
+    const startDate = toDate(input.startDate);
+    const targetDate = toDate(input.targetDate);
+    assertDatesInOrder(startDate, targetDate);
+    await assertActiveMembers(tenantId, [input.ownerId]);
 
     const initiative = await prisma.initiative.create({
       data: {
         tenantId,
         partnershipId: input.partnershipId,
         objective: input.objective,
-        successMeasure: input.successMeasure as Prisma.InputJsonValue | undefined,
+        successMeasure: (input.successMeasure ?? undefined) as Prisma.InputJsonValue | undefined,
         visibility: input.visibility as Initiative['visibility'] | undefined,
         ownerId: input.ownerId,
-        startDate: input.startDate ? new Date(input.startDate) : undefined,
-        targetDate: input.targetDate ? new Date(input.targetDate) : undefined,
+        startDate,
+        targetDate,
         createdById: actingUserId,
         updatedById: actingUserId,
       },
@@ -216,42 +235,65 @@ export class InitiativesService {
     actingUserId: string,
   ): Promise<Initiative> {
     const current = await this.getPlain(tenantId, initiativeId);
+    assertInitiativeOpen(current.stage);
+    if (data.ownerId !== current.ownerId) await assertActiveMembers(tenantId, [data.ownerId]);
 
     const targetStage = stage ?? current.stage;
+    const completing = targetStage === 'COMPLETED';
     if (stage && stage !== current.stage) {
       if (!VALID_TRANSITIONS[current.stage].includes(stage)) {
         throw new UnprocessableEntityException(
-          `Cannot move an initiative from ${current.stage} to ${stage}.`,
+          withReason(
+            'execution.invalidInitiativeTransition',
+            `Cannot move an initiative from ${current.stage} to ${stage}.`,
+            { from: current.stage, to: stage },
+          ),
         );
       }
     }
 
+    // Asked only when the stage or the measure changes, so an older active
+    // initiative with a blank measure can still have its other fields edited.
     const effectiveSuccessMeasure =
       data.successMeasure !== undefined ? data.successMeasure : current.successMeasure;
-    if (targetStage === 'ACTIVE' && !effectiveSuccessMeasure) {
+    if (
+      targetStage === 'ACTIVE' &&
+      (current.stage !== 'ACTIVE' || data.successMeasure !== undefined) &&
+      !hasSuccessMeasure(effectiveSuccessMeasure)
+    ) {
       throw new UnprocessableEntityException(
-        'An initiative must have a success measure to become Active.',
+        withReason(
+          'execution.successMeasureRequired',
+          'An active initiative needs a success measure with a type or a target.',
+        ),
+      );
+    }
+
+    const startDate = toDate(data.startDate);
+    const targetDate = toDate(data.targetDate);
+    if (startDate !== undefined || targetDate !== undefined) {
+      assertDatesInOrder(
+        startDate === undefined ? current.startDate : startDate,
+        targetDate === undefined ? current.targetDate : targetDate,
       );
     }
 
     let cancelRemainingActions = false;
-    if (targetStage === 'COMPLETED' && current.stage !== 'COMPLETED') {
+    if (completing) {
       if (!completionDisposition) {
         throw new UnprocessableEntityException(
-          'Completing an initiative requires a completion disposition.',
+          withReason(
+            'execution.completionResultRequired',
+            'Choose the result before completing this initiative.',
+          ),
         );
       }
       if (!remainingActionsTreatment) {
         throw new UnprocessableEntityException(
-          'Completing an initiative requires a remaining-actions treatment.',
-        );
-      }
-      const blockedActions = await prisma.action.count({
-        where: { initiativeId, tenantId, status: 'BLOCKED' },
-      });
-      if (blockedActions > 0 && !completionOverrideReason?.trim()) {
-        throw new UnprocessableEntityException(
-          'This initiative cannot complete with unresolved blocking actions unless an authorized override is documented.',
+          withReason(
+            'execution.remainingActionsRequired',
+            'Choose what happens to the remaining actions before completing this initiative.',
+          ),
         );
       }
       cancelRemainingActions = remainingActionsTreatment === 'CANCEL_REMAINING';
@@ -263,38 +305,55 @@ export class InitiativesService {
           where: { id: initiativeId, tenantId, version },
           data: {
             ...data,
-            successMeasure: data.successMeasure as Prisma.InputJsonValue | undefined,
+            successMeasure:
+              data.successMeasure === null
+                ? Prisma.DbNull
+                : (data.successMeasure as Prisma.InputJsonValue | undefined),
             visibility: data.visibility as Initiative['visibility'] | undefined,
             health: data.health as Initiative['health'] | undefined,
-            startDate: data.startDate ? new Date(data.startDate) : undefined,
-            targetDate: data.targetDate ? new Date(data.targetDate) : undefined,
+            startDate,
+            targetDate,
             stage: targetStage,
             lastTransitionReason:
               stage && stage !== current.stage
                 ? lastTransitionReason
                 : current.lastTransitionReason,
-            completionDisposition:
-              targetStage === 'COMPLETED'
-                ? (completionDisposition as Initiative['completionDisposition'])
-                : current.completionDisposition,
-            remainingActionsTreatment:
-              targetStage === 'COMPLETED'
-                ? (remainingActionsTreatment as Initiative['remainingActionsTreatment'])
-                : current.remainingActionsTreatment,
-            completionOverrideReason:
-              targetStage === 'COMPLETED'
-                ? completionOverrideReason
-                : current.completionOverrideReason,
-            completedAt: targetStage === 'COMPLETED' ? new Date() : current.completedAt,
+            ...(completing
+              ? {
+                  completionDisposition:
+                    completionDisposition as Initiative['completionDisposition'],
+                  remainingActionsTreatment:
+                    remainingActionsTreatment as Initiative['remainingActionsTreatment'],
+                  completionOverrideReason,
+                  completedAt: new Date(),
+                }
+              : {}),
             updatedById: actingUserId,
             version: { increment: 1 },
           },
         });
 
+        // Counted after the update above has locked the initiative.
+        // ActionsService takes the same lock before changing an action, so
+        // none can become Blocked between this check and the commit.
+        if (completing && !completionOverrideReason?.trim()) {
+          const blockedActions = await tx.action.count({
+            where: { initiativeId, tenantId, status: 'BLOCKED' },
+          });
+          if (blockedActions > 0) {
+            throw new UnprocessableEntityException(
+              withReason(
+                'execution.blockedActionsRemain',
+                'This initiative still has blocked actions. Resolve them, or give a reason for completing it anyway.',
+              ),
+            );
+          }
+        }
+
         if (cancelRemainingActions) {
           await tx.action.updateMany({
             where: { initiativeId, tenantId, status: { in: ['OPEN', 'IN_PROGRESS'] } },
-            data: { status: 'CANCELLED', updatedById: actingUserId },
+            data: { status: 'CANCELLED', updatedById: actingUserId, version: { increment: 1 } },
           });
         }
 
@@ -321,7 +380,10 @@ export class InitiativesService {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'This initiative was changed by someone else. Refresh and try again.',
+          withReason(
+            'execution.initiativeChanged',
+            'This initiative was changed by someone else. Refresh and try again.',
+          ),
         );
       }
       throw error;

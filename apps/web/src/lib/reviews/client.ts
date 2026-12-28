@@ -26,10 +26,10 @@ export function updateReview(
     version: number;
     stage?: ReviewStage;
     scheduledFor?: string;
-    period?: string;
-    ownerId?: string;
+    period?: string | null;
+    ownerId?: string | null;
     participantUserIds?: string[];
-    notes?: string;
+    notes?: string | null;
     notesClassification?: ReviewNotesClassification;
     nextReviewAt?: string;
   },

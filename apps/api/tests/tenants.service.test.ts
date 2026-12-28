@@ -5,13 +5,22 @@ const membershipFindFirst = vi.fn();
 const tenantUpdate = vi.fn();
 const tenantCreate = vi.fn();
 
+const txClient = {
+  $queryRaw: vi.fn(async () => []),
+  $executeRaw: vi.fn(async () => 1),
+  membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
+  tenant: {
+    create: (...args: unknown[]) => tenantCreate(...args),
+    findMany: vi.fn(async () => [{ slug: 'taken' }, { slug: 'taken-2' }]),
+  },
+};
+
 vi.mock('@revn/db', () => ({
   prisma: {
+    $transaction: (run: (tx: typeof txClient) => Promise<unknown>) => run(txClient),
     membership: { findFirst: (...args: unknown[]) => membershipFindFirst(...args) },
     tenant: {
       update: (...args: unknown[]) => tenantUpdate(...args),
-      create: (...args: unknown[]) => tenantCreate(...args),
-      findUnique: vi.fn().mockResolvedValue(null), // slug never taken, in these tests
     },
   },
 }));
@@ -75,9 +84,21 @@ describe('TenantsService.create', () => {
       expect.objectContaining({
         data: expect.objectContaining({
           name: 'New Org',
+          slug: 'new-org',
           memberships: { create: { userId: 'user-1', role: 'OWNER', status: 'ACTIVE' } },
         }),
       }),
+    );
+  });
+
+  it('numbers a slug that is already taken', async () => {
+    membershipFindFirst.mockResolvedValue(null);
+    tenantCreate.mockResolvedValue({ id: 't3' });
+
+    await new TenantsService().create('Taken', 'user-1');
+
+    expect(tenantCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ slug: 'taken-3' }) }),
     );
   });
 });

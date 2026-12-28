@@ -1,7 +1,10 @@
-import type { ComponentPropsWithoutRef, ReactNode } from 'react';
+'use client';
+
+import { useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -11,12 +14,23 @@ export function DialogContent({
   children,
   className,
   showClose = true,
-  closeLabel = 'Close',
+  closeLabel,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
   showClose?: boolean;
   closeLabel?: string;
 }) {
+  const labels = useUiLabels();
+  // Radix returns focus to its own <DialogTrigger>. Most dialogs here are
+  // opened from state and have none, which would leave a keyboard user at the
+  // top of the page, so remember what had focus when the dialog opened.
+  const opener = useRef<Element | null>(null);
+  const [focusedBefore] = useState(() =>
+    typeof document === 'undefined' ? null : document.activeElement,
+  );
+
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay
@@ -35,13 +49,28 @@ export function DialogContent({
           'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95',
           className,
         )}
+        onOpenAutoFocus={(event) => {
+          opener.current = document.activeElement;
+          onOpenAutoFocus?.(event);
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event);
+          // Radix skips the open event when a field with autoFocus has taken focus
+          // already; then it is whatever had focus before the dialog was drawn.
+          const target = opener.current ?? focusedBefore;
+          opener.current = null;
+          if (event.defaultPrevented || !(target instanceof HTMLElement)) return;
+          if (!target.isConnected || target === document.body) return;
+          event.preventDefault();
+          target.focus();
+        }}
         {...props}
       >
         {children}
         {showClose && (
           <DialogPrimitive.Close
             className="text-muted-body hover:text-ink absolute end-2 top-2 flex size-11 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-[var(--ring-accent)] focus-visible:outline-none"
-            aria-label={closeLabel}
+            aria-label={closeLabel ?? labels.close}
           >
             <X className="size-4" aria-hidden="true" />
           </DialogPrimitive.Close>

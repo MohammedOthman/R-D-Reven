@@ -49,8 +49,8 @@ setup time rather than assumed. Two deliberate deviations from "latest":
   imported before the consuming app has loaded its own `.env`, and NestJS's
   `ConfigModule` only loads environment variables during app bootstrap, which
   happens _after_ every module's static imports have already resolved.
-- **`fastify` is pinned to the exact version `5.12.1` in `apps/api`
-  (Authentication feature), matching what `@nestjs/platform-fastify@12.0.1`
+- **`fastify` is pinned to the exact version `5.12.5` in `apps/api`
+  (Authentication feature), matching what `@nestjs/platform-fastify@12.0.4`
   pins internally.** `@fastify/cookie` (needed for the auth cookies) types
   its plugin registration against the caller's own `fastify` package; if
   pnpm resolves a different `fastify` version for our direct dependency than
@@ -85,8 +85,7 @@ setup time rather than assumed. Two deliberate deviations from "latest":
   from `curl`, check this list before anything else.
 - **`apiFetch` (`src/lib/api/client.ts`) decides "does this response have a
   body" by reading it as text, not by checking `res.status === 204`** (RBAC
-  feature). Inviting a member returns `201 Created` with an empty body (the
-  caller just re-fetches the list), and the old 204-only check called
+  feature). Inviting a member returned `201 Created` with an empty body at the time, and the old 204-only check called
   `.json()` on that empty body, which throws — and that throw wasn't an
   `ApiError`, so it read as a generic failure on the API's own happy path.
   The invitation was created; the UI just claimed it wasn't. Caught by
@@ -389,13 +388,14 @@ UAT-01.
   options for an ambiguous duplicate — "merge, link as separate program
   relationship, or reject" — merge (PORT-08) and program-linking both need
   mechanisms that don't exist yet; "force create anyway" is the one option
-  buildable today, and leaving a row un-forced is equivalent to "reject."
+  buildable today, and leaving a row un-forced is equivalent to "reject." Only a domain match can be forced: a name repeated in the file cannot, because names are unique.
 - **Commit is idempotent via batch/row state, not a generic Idempotency-Key
   cache.** §8.1 lists `Idempotency-Key` as required for imports; T-003
   requires "second commit returns existing result; no duplicates." Since
-  `ImportBatch.status` flips to `COMMITTED` and every committed row records
-  its `committedPartnerId`, re-invoking commit on an already-committed
-  batch is a no-op that returns the same result by construction — see
+  `ImportBatch.status` flips to `COMMITTED`, re-invoking commit on an
+  already-committed batch returns the same result. That alone did not cover
+  two commits at once or a retry after a crash, which reported imported rows
+  as rejected; each row is now claimed in the transaction that writes it — see
   `ImportsService.commit`. A generic header-keyed response-replay cache
   would add real infrastructure to re-solve a problem the batch's own state
   already solves for this specific endpoint's actual risk (double
@@ -603,7 +603,7 @@ DEC-01–03; T-008; §2.3's capability matrix.
   `requiresApproval`/`status`/`approvedById`/`approvalNote`. A decision that
   doesn't require approval goes straight to `RECORDED`; one that does starts
   `PENDING_APPROVAL` and can only move to `APPROVED`/`REJECTED` by a caller
-  who is (a) in `APPROVE_ROLES` and (b) not the decision's own creator — a
+  who is (a) in `APPROVE_ROLES` and (b) not among the people who wrote or edited it — a
   self-approval attempt is rejected regardless of role. Verified live: an
   Admin who both created and then tried to approve their own restricted
   decision got the self-approval rejection before the role check even ran.
@@ -630,9 +630,7 @@ DEC-01–03; T-008; §2.3's capability matrix.
   or "Decisions" (which, notably, _does_ give Reviewer read access — a real
   difference between the two borrowed/native rows, not an oversight).
 - **Scope cut against REV-01–06/DEC-01–03**: built are REV-01 (schedule),
-  REV-02 (snapshot), REV-04 (notes with classification — the classification
-  is recorded but not yet enforced against any export/share mechanism,
-  since none exists), REV-05 (completion gate), DEC-01 (record) and DEC-02
+  REV-02 (snapshot), REV-04 (notes with classification, on the review page until the review is completed — the classification is recorded but not yet enforced against any export/share mechanism, since none exists), REV-05 (completion gate), DEC-01 (record) and DEC-02
   (approval/separation of duties) — all P0. REV-03 (agenda items linking to
   initiatives/actions/obligations/claims/outcomes — most of those entities
   don't exist yet, and it's P1 anyway), REV-06 (reopen as revision, P1) and
@@ -704,8 +702,7 @@ checksum, classification, observed_at, verifier`) as separate rows, and
 - **Verification carries a separation-of-duties gate structurally identical
   to Decision's DEC-02/INV-004 pattern, applied here for INV-003 and
   T-010** ("Creator self-verifies under separation policy | 403; assignment
-  remains open | Block"): the outcome's own creator can never verify,
-  reject, or request more evidence on it — checked before the
+  remains open | Block"): nobody who wrote, submitted or supplied proof for the outcome can verify, reject, or request more evidence on it — checked before the
   role/assignment check, exactly like Decision's self-approval block — and
   this was verified live end-to-end with two real accounts (not just unit
   tests), including confirming the client UI hides the verification
@@ -995,9 +992,7 @@ Guest=Contribute if granted`. Two things stand out against precedent:
   correctly when more than 10 rows exist.
 - **RBAC borrows "Portfolio read"'s shape** — no PRD matrix row is named
   "Command Center" and US-006 traces it to PORT/RPT, the same trace
-  Partner borrowed when grounding its own RBAC. Reviewer is included (the
-  same "Scoped" cell, already simplified to full read everywhere else this
-  shape was borrowed); Guest is excluded (needs the Share Grant mechanism,
+  Partner borrowed when grounding its own RBAC. Reviewer is included, but without initiatives or actions: `kpis.openInitiatives` is null and those lists are empty, enforced in `DashboardService` rather than hidden on the page; Guest is excluded (needs the Share Grant mechanism,
   not built). Since `/` is every authenticated user's default landing
   page — not a link a Guest chose to follow — a Guest session sees a
   lighter "nothing shared with you yet" message here rather than the hard
@@ -1037,8 +1032,10 @@ Guest=Contribute if granted`. Two things stand out against precedent:
   because there's only one query.
 - **CSV writing is hand-rolled, not a new dependency** — `csv-parse`
   (already a dependency) exists because CSV Import has to tolerate
-  arbitrary external files; every export here starts from data this
-  app already fully controls, so the two-rule escaper CSV Import's own
+  arbitrary external files; writing needs only quoting, a UTF-8 byte order
+  mark so Excel reads Arabic, and an apostrophe before cells a spreadsheet
+  would run as a formula (names come from users and imported files, so they
+  are not trusted). The escaper CSV Import's own
   `rejected.csv` download already used was extracted into a shared
   `apps/api/src/common/csv.ts` (`csvEscape`/`toCsv`) instead of
   duplicating it a fourth time. `imports.service.ts` now imports the
@@ -1066,18 +1063,12 @@ filter_hash, duration`), and once as a real `recordAuditEvent` call
   batched `findMany` per export, not N+1 queries) rather than exporting
   bare UUIDs, since a CSV export's whole purpose is being useful to a
   human outside the app.
-- **Audit export has no pagination loop** — it takes a single page up to
-  `EXPORT_LIMIT` (5000 rows) rather than looping cursors indefinitely.
-  A tenant with more in-scope audit events than that needs real
-  streaming/background export, the same class of future work RPT-03's
-  "record report/export history" tracking already is — both deferred
-  together, not built here.
-- **The Audit export applies the caller's live filter-form state**, not a
-  separately-tracked "last applied search" — `AuditContent.tsx`'s export
-  link is computed from the same `filters` state the Search button reads,
-  so exporting after editing filters (with or without clicking Search
-  first) always reflects what's currently configured. No PRD text
-  specifies this exact interaction nuance.
+- **Audit export reads in batches of 2,000, up to 50,000 rows**, and answers
+  `422 audit.exportTooLarge` beyond that instead of handing over a partial
+  file. More than that needs real streaming/background export, the same class
+  of future work RPT-03's "record report/export history" tracking already is.
+- **The Audit export follows the search on screen**, not filters typed but not
+  yet searched, so the file always matches the table.
 
 ## Agreements and Commercial Rules — scope cuts and interpretation calls
 
@@ -1111,7 +1102,7 @@ approvalStatus` (`DRAFT | APPROVED`) exists; the parent carries no
   `status` field at all.
 - **`CommercialRule` is tenant-wide, not partnership-scoped** — Table 12's
   field list for it (`type, conditions, precedence, effective dates,
-  version`) names no relationship/partnership field, unlike every other
+version`) names no relationship/partnership field, unlike every other
   domain entity built so far in this codebase. Its list/create routes take
   no `partnershipId`.
 - **`EFFECTIVE`/`AMENDED` are excluded from `Agreement`'s own settable
@@ -1128,18 +1119,17 @@ approvalStatus` (`DRAFT | APPROVED`) exists; the parent carries no
   (a normal editing-in-progress state); the check only runs against
   already-`APPROVED` siblings, at the moment a new version is itself being
   approved. A `null` `effectiveTo` is treated as open-ended (compared
-  against the max representable JS date), so an open-ended approved
-  version blocks approval of anything starting after it.
+  against the max representable JS date), so an open-ended approved version would block everything after it, and an agreement with no end date could never be amended. Approving a later version therefore ends the open-ended one the day before.
 - **RBAC gives approval authority to Reviewer, not Owner/Executive** —
   §2.3's own "Agreements/rules" matrix row (`Admin=Admin, Executive=Read,
-  Manager=Metadata, Reviewer=Review/approve`) is genuinely different from
+Manager=Metadata, Reviewer=Review/approve`) is genuinely different from
   every other approval workflow already built (Decision: Owner/Executive;
   Outcome: Owner/Admin/Reviewer-if-assigned) — re-checked independently
   rather than assumed, per this file's own standing discipline of not
   letting one module's RBAC answer silently transfer to the next.
 - **RULE-01's rule definition is a small fixed DSL, not arbitrary
   code/expression evaluation** — `{ combinator: 'AND'|'OR', conditions:
-  [{ field, operator, value }] }` with an approved operator catalog
+[{ field, operator, value }] }` with an approved operator catalog
   (`eq, ne, gt, gte, lt, lte, in, contains`), chosen specifically so RULE-04
   ("explain rule evaluation as inputs, conditions, result and version")
   stays reproducible and safe to run server-side against caller-supplied
@@ -1191,7 +1181,7 @@ approvalStatus` (`DRAFT | APPROVED`) exists; the parent carries no
   this codebase.
 - **ICU curly braces in a translated hint string broke that one
   translation silently** — `"An array of { label, input, expectedResult }
-  objects."` has `next-intl`/ICU parse `{ label, ... }` as a message
+objects."` has `next-intl`/ICU parse `{ label, ... }` as a message
   placeholder needing an argument, so `t('sampleCasesHint')` returned the
   raw `commercialRules.sampleCasesHint` key instead of throwing where it
   would have been caught immediately. Caught by live browser QA reading
@@ -1228,22 +1218,96 @@ approvalStatus` (`DRAFT | APPROVED`) exists; the parent carries no
   the §18-later item; it needs Revenue Event/Claim data that does not
   exist yet. Every stored edge carries the weights and calculation version
   it was built with, so a later change never silently rewrites history.
-- **The pilot seed stores the documented edges verbatim.** The source
-  published account-level results and the 31 displayed edges, not each
-  account's full technology list (and the Apollo export is deliberately
-  excluded). Recomputing from reconstructed feature lists would have
-  invented numbers. Seeded edges therefore carry
-  `seed/account-graph/2026-11` and are replaced the moment a real rebuild
-  runs. Seeding is restricted to `PILOT_AUTO_LOGIN=true` or non-production
-  and returns 404 otherwise; the authenticated app has no seed button.
+- **Example connections are computed, not stored.** The seed used to copy 31
+  published scores whose parts were not on the companies' profiles, so a
+  profile could show "Sector 67%" beside "No sector codes" and Refresh map
+  changed every number. The example companies now carry illustrative details
+  and get their connections from the normal formula. Older seeded edges are
+  ignored on read. Seeding is restricted to `PILOT_AUTO_LOGIN=true` or
+  non-production and returns 404 otherwise.
+- **A map holds up to 2,000 companies.** At that size the API draws it in about
+  1.5 seconds and a browser still pans it at about 20 frames a second without a
+  graphics card. The limit is checked when a company is added or restored; the
+  map itself is never refused.
+- **An edited company is compared again at once; the others wait for Refresh
+  map.** Rarity weights shift a little with every change, and moving everyone's
+  scores after each edit would make the map restless.
+- **Archived companies cannot be edited, only restored.** An edit would have no
+  visible effect.
+- **On a phone the map opens on the selected company and its matches**, not on
+  the whole map, which is unreadable at that width. "Fit map" shows everything.
 - **No graph database.** Tenant-sized graphs (tens to low thousands) fit
   in Postgres arrays plus a derived edge table; Neo4j/pgvector would add
-  operational surface before the graph has proven its value. The graph
-  route computes on read when no stored edges exist and is guarded for
-  synchronous builds; a background job is a later concern, not a silent
-  omission.
+  operational surface before the graph has proven its value. The finished map is stored per organization and drawn again only when something on it changes. Drawing pauses often enough not to hold up other requests; a background job is a later concern, not a silent omission.
 - **Plain B2B copy is now a product standard, not a one-off.** See
   `docs/COPY.md`. State-machine vocabulary ("available transitions",
   "disposition", "governed relationship", "immutable", "snapshot") was
   replaced with the words a partnership lead uses. The API and docs keep
   the precise terms; only the UI is plain.
+
+## Decisions from the December 2026 repository review
+
+Calls made while fixing the review's findings, each with its reason. They are
+product rules, so change them here first if they are wrong.
+
+**Who may do what**
+
+- **Only an Owner manages Owners**, including former ones. An Admin could
+  otherwise promote themselves and remove the founder. An Admin may still
+  revoke a pending Owner invitation, which only takes access away.
+- **Approving is independent of writing.** The rule covers everyone who edited,
+  submitted or supplied proof, not only the creator: one person could otherwise
+  change a figure, prove it and approve it. Outcomes and decisions have no
+  exception. Agreement and rule versions have one, for an organization where
+  nobody else could approve; a disabled account does not count as somebody
+  else. If every approver has edited a draft, another approver must be invited or one of them must draft a fresh version. An Owner could suspend the other approvers and then count as the only one; the suspensions and `soleApprover` are both in the audit trail, and stopping it would leave some organizations unable to approve anything. An author who could approve may withdraw their own pending decision, which records it as rejected, so a review never waits on a decision nobody can settle.
+- **Evidence on a verified outcome is final.** The verifier vouched for the
+  proof they saw. Requesting more evidence reopens it.
+- **Finished initiatives and reviews are closed**, minutes included. Actions
+  left open can still be finished.
+- **Reviewers do not see initiatives or actions on the overview**, matching the
+  denial everywhere else.
+- **A verifier's note is optional when verifying** and required to reject or to
+  ask for more: only the last two have to say what is wrong.
+
+**Accounts and limits**
+
+- **Sign-up and invitations say when an email already has an account.** This
+  lets someone test an address; the alternative is a form that fails without
+  saying why. Attempt limits slow bulk checking. Sign-in and password reset
+  disclose nothing.
+- **50 failures lock an email's sign-in for 15 minutes everywhere.** Someone
+  could do that to another person on purpose, but without it guessing spread
+  over many addresses has no limit. Existing sessions keep working.
+- **A suspended member cannot start an organization of their own.** They see that
+  their access is paused and whom to ask. Owning another organization would make
+  reactivating them impossible, and suspending promises that it is possible. A
+  removed member is free to start one.
+- **A member who joined another organization cannot be restored**: there is no
+  switcher, so they would lose sight of one of the two.
+- **Production refuses to start** with the sample `JWT_ACCESS_SECRET` or without
+  `WEB_ORIGIN`. Missing email settings only log an error, so an app without
+  them keeps running.
+- **HSTS leaves out `includeSubDomains`**: the parent domain is shared.
+
+**Imports and partners**
+
+- **Partner names that differ only by case or spacing are the same partner.**
+  Existing duplicates stay and stay editable. The check adds about 3 s to a
+  1,000-row import with a few thousand partners; a normalized unique column
+  would remove that, once existing duplicates are merged.
+- **Choosing columns again clears forced rows**, since the reason for forcing them may be gone.
+- **An owner or sponsor who is not an active member is left out, and the preview says so** on the row. The row itself still goes in.
+
+**Web**
+
+- **The homepage is indexed; nothing else is.** Other pages are not disallowed
+  in robots.txt, because a crawler that may not open a page cannot see its
+  noindex. The pilot stays noindex. Social images are two static files
+  (`public/brand/home/social-{en,ar}.jpg`): redo them if the headline changes.
+- **`/design-system`** is for Owners and Admins in production.
+- **Record pages are titled by their section**, not by the record's name, which
+  would need a second fetch for every page.
+- **Long lists page in the browser, 50 rows at a time.** The API still returns
+  whole lists, because pages join across them. Server-side paging needs those
+  joins to move into the API first.

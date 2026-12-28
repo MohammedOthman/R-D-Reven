@@ -6,6 +6,7 @@ import {
   type ArgumentsHost,
 } from '@nestjs/common';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
+import { TooManyAttemptsException } from '../src/common/too-many-attempts';
 
 function mockHost(headers: Record<string, string> = {}): {
   host: ArgumentsHost;
@@ -14,9 +15,10 @@ function mockHost(headers: Record<string, string> = {}): {
 } {
   const send = vi.fn();
   const status = vi.fn().mockReturnValue({ send });
+  const response = { status };
   const host = {
     switchToHttp: () => ({
-      getResponse: () => ({ status }),
+      getResponse: () => response,
       getRequest: () => ({ headers }),
     }),
   } as unknown as ArgumentsHost;
@@ -52,6 +54,19 @@ describe('HttpExceptionFilter', () => {
     expect(status).toHaveBeenCalledWith(401);
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ code: 'UNAUTHENTICATED', message: 'Not signed in.' }),
+    );
+  });
+
+  it('says when to come back after too many attempts', () => {
+    const { host, send, status } = mockHost();
+    const header = vi.fn();
+    Object.assign(host.switchToHttp().getResponse<object>(), { header });
+    filter.catch(new TooManyAttemptsException(90), host);
+
+    expect(status).toHaveBeenCalledWith(429);
+    expect(header).toHaveBeenCalledWith('Retry-After', 90);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'identity.tooManyAttempts', params: { minutes: 2 } }),
     );
   });
 

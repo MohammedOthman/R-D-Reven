@@ -1,11 +1,11 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
-import { Plus, Download } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import {
   PageHeader,
   DataTable,
@@ -30,7 +30,11 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createInitiative } from '@/src/lib/initiatives/client';
-import { ApiError } from '@/src/lib/api/error';
+import { DownloadButton } from '@/src/components/DownloadButton';
+import { FormError } from '@/src/components/FormError';
+import { PersonSelect } from '@/src/components/PersonSelect';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -43,8 +47,6 @@ const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
 // (Reviewer excluded, a real, different row from Partnership's).
 const EXPORT_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER'];
 const NONE = '__none__';
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
-
 const STAGE_TONE: Record<InitiativeStage, 'neutral' | 'accent' | 'positive' | 'caution' | 'alert'> =
   {
     DRAFT: 'neutral',
@@ -77,8 +79,9 @@ export function InitiativesContent({
   members: MemberSummary[];
   currentRole: MembershipRole;
 }) {
-  const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
   const t = useTranslations('initiatives');
+  const paging = useTablePaging();
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
   const canExport = EXPORT_ROLES.includes(currentRole);
@@ -128,7 +131,7 @@ export function InitiativesContent({
     {
       key: 'targetDate',
       header: t('targetDateHeader'),
-      render: (i) => (i.targetDate ? formatDate(i.targetDate) : '—'),
+      render: (i) => (i.targetDate ? formatDay(i.targetDate) : '—'),
     },
   ];
 
@@ -140,17 +143,13 @@ export function InitiativesContent({
         description={t('description')}
         actions={
           canWrite || canExport ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {canExport && (
-                <a
-                  href={`${API_URL}/tenants/${tenantId}/initiatives/export.csv`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-accent inline-flex items-center gap-1.5 text-sm font-medium hover:underline"
-                >
-                  <Download className="size-4" aria-hidden="true" />
-                  {t('exportButton')}
-                </a>
+                <DownloadButton
+                  path={`/tenants/${tenantId}/initiatives/export.csv`}
+                  fileName="initiatives.csv"
+                  label={t('exportButton')}
+                />
               )}
               {canWrite && (
                 <Button onClick={() => setFormOpen(true)} className="gap-1.5">
@@ -170,9 +169,10 @@ export function InitiativesContent({
         onRowClick={(i) => router.push(`/initiatives/${i.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
+        {...paging}
       />
 
-      {canWrite && (
+      {canWrite && formOpen && (
         <CreateInitiativeDialog
           open={formOpen}
           onOpenChange={setFormOpen}
@@ -190,7 +190,7 @@ export function InitiativesContent({
 interface CreateFormValues {
   partnershipId: string;
   objective: string;
-  ownerId: string;
+  ownerId: string | null;
   startDate: string;
   targetDate: string;
 }
@@ -213,11 +213,12 @@ function CreateInitiativeDialog({
   onCreated: (initiativeId: string) => void;
 }) {
   const t = useTranslations('initiatives');
+  const apiErrorMessage = useApiErrorMessage();
   const partnerById = new Map(partners.map((p) => [p.id, p]));
   const [values, setValues] = useState<CreateFormValues>({
     partnershipId: NONE,
     objective: '',
-    ownerId: NONE,
+    ownerId: null,
     startDate: '',
     targetDate: '',
   });
@@ -233,36 +234,21 @@ function CreateInitiativeDialog({
       const { initiative } = await createInitiative(tenantId, {
         partnershipId: values.partnershipId,
         objective: values.objective,
-        ownerId: values.ownerId === NONE ? undefined : values.ownerId,
+        ownerId: values.ownerId ?? undefined,
         startDate: values.startDate ? new Date(values.startDate).toISOString() : undefined,
         targetDate: values.targetDate ? new Date(values.targetDate).toISOString() : undefined,
       });
       onOpenChange(false);
       onCreated(initiative.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setValues({
-            partnershipId: NONE,
-            objective: '',
-            ownerId: NONE,
-            startDate: '',
-            targetDate: '',
-          });
-          setError(null);
-        }
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t('cancel')}>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
           <DialogHeader>
@@ -270,7 +256,7 @@ function CreateInitiativeDialog({
             <DialogDescription>{t('createDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="init-partnership" label={t('partnershipLabel')}>
             <Select
@@ -301,25 +287,16 @@ function CreateInitiativeDialog({
           </FormField>
 
           <FormField id="init-owner" label={t('ownerLabel')}>
-            <Select
+            <PersonSelect
+              id="init-owner"
+              members={members}
               value={values.ownerId}
-              onValueChange={(value) => setValues((v) => ({ ...v, ownerId: value }))}
-            >
-              <SelectTrigger id="init-owner">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>{t('noneOption')}</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onChange={(ownerId) => setValues((v) => ({ ...v, ownerId }))}
+              emptyLabel={t('noneOption')}
+            />
           </FormField>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="init-start-date" label={t('startDateLabel')}>
               <DateInput
                 id="init-start-date"

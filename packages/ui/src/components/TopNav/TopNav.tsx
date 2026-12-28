@@ -1,6 +1,9 @@
+'use client';
+
 import type { ReactNode, Ref } from 'react';
 import { Menu } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 
 export interface TopNavProps {
   /** Opens/closes the off-canvas mobile drawer. Hidden at `lg`+ — the desktop
@@ -17,13 +20,14 @@ export interface TopNavProps {
 
 export function TopNav({
   onToggleSidebar,
-  toggleSidebarLabel = 'Toggle navigation',
+  toggleSidebarLabel,
   sidebarOpen = false,
   toggleButtonRef,
   tenantSlot,
   userSlot,
   className,
 }: TopNavProps) {
+  const labels = useUiLabels();
   return (
     <header
       data-slot="topnav"
@@ -38,7 +42,7 @@ export function TopNav({
             ref={toggleButtonRef}
             type="button"
             onClick={onToggleSidebar}
-            aria-label={toggleSidebarLabel}
+            aria-label={toggleSidebarLabel ?? labels.toggleNavigation}
             aria-expanded={sidebarOpen}
             aria-controls="mobile-navigation"
             className="text-muted-body hover:bg-canvas flex size-11 shrink-0 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-[var(--ring-accent)] focus-visible:outline-none lg:hidden"

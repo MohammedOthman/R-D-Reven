@@ -1,12 +1,6 @@
-import {
-  IsNumberString,
-  IsOptional,
-  IsString,
-  IsUUID,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOutcomeValue } from './outcome-value';
 
 export class CreateOutcomeDto {
   @ApiProperty()
@@ -32,7 +26,7 @@ export class CreateOutcomeDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsNumberString()
+  @IsOutcomeValue()
   value?: string;
 
   @ApiPropertyOptional()

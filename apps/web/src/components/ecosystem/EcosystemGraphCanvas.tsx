@@ -1,66 +1,77 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import type {
+  CSSProperties,
+  KeyboardEvent as ReactKeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import { useTranslations } from 'next-intl';
 import { Crosshair, Maximize2, Minus, Plus } from 'lucide-react';
 import type { EcosystemGraph, GraphEdge, GraphNode } from '@/src/lib/ecosystem/types';
-import { companyMonogram, computeHubIds, groupTone } from './ecosystem-visuals';
+import {
+  arcGeometry,
+  clampCamera,
+  companyInDirection,
+  frame,
+  placeLabels,
+  toMap,
+  unitsPerPixel,
+  viewHeight,
+  visibleArea,
+  wholeMap,
+  zoomAt,
+  zoomStep,
+  type Camera,
+  type Point,
+  type Reserved,
+  type Size,
+} from './map-geometry';
+import {
+  MapBackdrop,
+  MapEdge,
+  MapLabel,
+  MapNode,
+  MapTerritories,
+  MinimapScene,
+  type EdgeKind,
+  type Territory,
+} from './MapScene';
+import {
+  computeHubIds,
+  groupName,
+  groupTone,
+  isolate,
+  matchesGroup,
+  type GroupFilter,
+} from './ecosystem-visuals';
 
-const WIDTH = 1000;
-const HEIGHT = 660;
-const MIN_VIEW_W = 280;
-const MAX_VIEW_W = WIDTH;
-const DEFAULT_VIEW: ViewBox = { x: 0, y: 0, w: WIDTH, h: HEIGHT };
-
-type ViewBox = { x: number; y: number; w: number; h: number };
 export type GraphLens = 'focus' | 'full';
+
+/** Roughly the desktop stage, until the real one has been measured in the browser. */
+const EXPECTED_STAGE: Size = { width: 700, height: 476 };
+/** Groups that get their own patch of colour, and how many of those are named. */
+const MAX_TERRITORIES = 12;
+const MAX_NAMED_TERRITORIES = 6;
+/** Below this many pixels the whole map is too small to read, so it opens on the selected company. */
+const NARROW_STAGE = 480;
+/** A match percentage needs this much line between two circles to sit on. */
+const ROOM_FOR_BADGE = 48;
+/** From here on, companies and lines change at once instead of fading: too many would fade together. */
+const DENSE_MAP = 150;
+const HOVER_CARD_WIDTH = 236;
 
 function edgeKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
-}
-
-function nodeRadius(node: GraphNode): number {
-  return Math.round((12 + 4.4 * Math.log10((node.headcount ?? 50) + 1)) * 10) / 10;
-}
-
-function shortLabel(value: string): string {
-  return value.length > 18 ? `${value.slice(0, 17)}…` : value;
-}
-
-function clampView(view: ViewBox): ViewBox {
-  const w = Math.min(MAX_VIEW_W, Math.max(MIN_VIEW_W, view.w));
-  const h = (w / WIDTH) * HEIGHT;
-  const padX = w * 0.28;
-  const padY = h * 0.28;
-  const x = Math.min(WIDTH - w + padX, Math.max(-padX, view.x));
-  const y = Math.min(HEIGHT - h + padY, Math.max(-padY, view.y));
-  return { x, y, w, h };
-}
-
-function arcGeometry(x1: number, y1: number, x2: number, y2: number, key: string) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const dist = Math.hypot(dx, dy) || 1;
-  // Deterministic sign so arcs curve gracefully without oscillating
-  let hash = 0;
-  for (let i = 0; i < key.length; i += 1) {
-    hash = (hash * 31 + key.charCodeAt(i)) | 0;
-  }
-  const sign = hash % 2 === 0 ? 1 : -1;
-  const offset = Math.min(44, Math.max(12, dist * 0.14)) * sign;
-  const nx = -dy / dist;
-  const ny = dx / dist;
-  const cx = (x1 + x2) / 2 + nx * offset;
-  const cy = (y1 + y2) / 2 + ny * offset;
-  // Exact quadratic Bezier point at t = 0.5
-  const mx = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
-  const my = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
-  return {
-    d: `M ${x1.toFixed(1)} ${y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`,
-    mx,
-    my,
-  };
 }
 
 function subscribeReducedMotion(callback: () => void) {
@@ -73,6 +84,22 @@ function subscribeReducedMotion(callback: () => void) {
 function getReducedMotionSnapshot(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** The whole map, or on a phone the selected company and its matches. */
+function openingView(graph: EcosystemGraph, selectedId: string | null, stage: Size): Camera {
+  if (stage.width >= NARROW_STAGE || !selectedId) return wholeMap(graph.world);
+  const near = new Set([selectedId]);
+  for (const { source, target } of graph.edges) {
+    if (source === selectedId) near.add(target);
+    if (target === selectedId) near.add(source);
+  }
+  return frame(
+    graph.nodes.filter((node) => near.has(node.id)),
+    graph.world,
+    stage,
+    70,
+  );
 }
 
 export function EcosystemGraphCanvas({
@@ -90,60 +117,75 @@ export function EcosystemGraphCanvas({
   selectedId: string | null;
   comparedId: string | null;
   filteredIds: ReadonlySet<string>;
-  group: number | 'all';
+  group: GroupFilter;
   focusRequest?: { id: string; nonce: number } | null;
   onSelect: (id: string) => void;
   onCompareEdge: (sourceId: string, targetId: string) => void;
   onResetFilters?: () => void;
 }) {
   const t = useTranslations('ecosystem');
+  const hintId = useId();
   const reducedMotion = useSyncExternalStore(
     subscribeReducedMotion,
     getReducedMotionSnapshot,
     () => false,
   );
+  const { world } = graph;
 
-  const stageRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const rafRef = useRef<number | null>(null);
-  const viewRef = useRef<ViewBox>(DEFAULT_VIEW);
-
-  const [view, setView] = useState<ViewBox>(DEFAULT_VIEW);
+  const [stage, setStage] = useState<Size>(EXPECTED_STAGE);
+  const [measured, setMeasured] = useState(false);
+  const [camera, setCamera] = useState<Camera>(() => wholeMap(world));
+  const cameraRef = useRef(camera);
   const [lens, setLens] = useState<GraphLens>('focus');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
-  const [draggedPositions, setDraggedPositions] = useState<
-    Record<string, { x: number; y: number }>
-  >({});
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [draggedPositions, setDraggedPositions] = useState<Record<string, Point>>({});
 
-  const panDrag = useRef<{
-    pointerX: number;
-    pointerY: number;
-    viewX: number;
-    viewY: number;
-    clientWidth: number;
-  } | null>(null);
+  // A press that turned into a drag must not also count as a click, and a tap
+  // must not leave the hover card behind.
+  const drag = useRef<
+    | { kind: 'pan'; pointer: Point; from: Camera; moved: boolean }
+    | { kind: 'node'; pointer: Point; id: string; from: Point; moved: boolean }
+    | null
+  >(null);
+  const justDragged = useRef(false);
+  const touching = useRef(false);
 
-  const nodeDrag = useRef<{
-    id: string;
-    pointerX: number;
-    pointerY: number;
-    startX: number;
-    startY: number;
-    moved: boolean;
-  } | null>(null);
+  // The map grows and shrinks with its companies. Start from the whole of the new one.
+  const [knownWorld, setKnownWorld] = useState(world);
+  if (knownWorld.width !== world.width || knownWorld.height !== world.height) {
+    setKnownWorld(world);
+    setCamera(openingView(graph, selectedId, stage));
+  }
 
-  // Keep viewRef synced for smooth rAF camera transitions
+  // Everything that moves the view starts from where it is now.
   useEffect(() => {
-    viewRef.current = view;
-  }, [view]);
+    cameraRef.current = camera;
+  }, [camera]);
 
-  // Cancel any in-flight camera animation on unmount
   useEffect(() => {
-    return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
-    };
+    const svg = svgRef.current;
+    if (!svg || typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry!.contentRect;
+      if (width && height) {
+        setStage({ width, height });
+        setMeasured(true);
+      }
+    });
+    observer.observe(svg);
+    return () => observer.disconnect();
   }, []);
+
+  // The server cannot know how wide the map will be. Once it is known, open it accordingly.
+  const [opened, setOpened] = useState(false);
+  if (measured && !opened) {
+    setOpened(true);
+    if (stage.width < NARROW_STAGE) setCamera(openingView(graph, selectedId, stage));
+  }
 
   const cancelAnimation = useCallback(() => {
     if (rafRef.current !== null) {
@@ -151,54 +193,35 @@ export function EcosystemGraphCanvas({
       rafRef.current = null;
     }
   }, []);
+  useEffect(() => cancelAnimation, [cancelAnimation]);
 
-  const animateViewTo = useCallback(
-    (target: ViewBox) => {
+  const moveTo = useCallback((next: Camera) => {
+    cameraRef.current = next;
+    setCamera(next);
+  }, []);
+
+  const glideTo = useCallback(
+    (wanted: Camera) => {
       cancelAnimation();
-      const clamped = clampView(target);
-      const from = viewRef.current;
-
-      if (reducedMotion || typeof requestAnimationFrame !== 'function') {
-        rafRef.current =
-          typeof requestAnimationFrame === 'function'
-            ? requestAnimationFrame(() => {
-                rafRef.current = null;
-                viewRef.current = clamped;
-                setView(clamped);
-              })
-            : null;
-        if (rafRef.current === null) {
-          viewRef.current = clamped;
-          setView(clamped);
-        }
-        return;
-      }
-
-      const duration = 220;
+      const target = clampCamera(wanted, world);
+      const from = cameraRef.current;
       const startTime = performance.now();
+      const duration = reducedMotion ? 0 : 220;
 
       const step = (now: number) => {
-        const progress = Math.min(1, (now - startTime) / duration);
+        const progress = duration === 0 ? 1 : Math.min(1, (now - startTime) / duration);
         // Smooth cubic-out ease matching cubic-bezier(0.2, 0.8, 0.2, 1)
         const eased = 1 - Math.pow(1 - progress, 3);
-        const next: ViewBox = {
-          x: from.x + (clamped.x - from.x) * eased,
-          y: from.y + (clamped.y - from.y) * eased,
-          w: from.w + (clamped.w - from.w) * eased,
-          h: from.h + (clamped.h - from.h) * eased,
-        };
-        viewRef.current = next;
-        setView(next);
-        if (progress < 1) {
-          rafRef.current = requestAnimationFrame(step);
-        } else {
-          rafRef.current = null;
-        }
+        moveTo({
+          cx: from.cx + (target.cx - from.cx) * eased,
+          cy: from.cy + (target.cy - from.cy) * eased,
+          w: from.w + (target.w - from.w) * eased,
+        });
+        rafRef.current = progress < 1 ? requestAnimationFrame(step) : null;
       };
-
       rafRef.current = requestAnimationFrame(step);
     },
-    [cancelAnimation, reducedMotion],
+    [cancelAnimation, moveTo, reducedMotion, world],
   );
 
   // Precompute all graph lookups with Map / Set for O(1) render access
@@ -206,13 +229,11 @@ export function EcosystemGraphCanvas({
     () => new Map(graph.nodes.map((node) => [node.id, node])),
     [graph.nodes],
   );
-
   const groupById = useMemo(
     () => new Map(graph.groups.map((entry) => [entry.id, entry])),
     [graph.groups],
   );
-
-  const hubIds = useMemo(() => computeHubIds(graph.nodes), [graph.nodes]);
+  const hubIds = useMemo(() => computeHubIds(graph), [graph]);
 
   const adjacency = useMemo(() => {
     const map = new Map<string, Map<string, GraphEdge>>();
@@ -227,469 +248,596 @@ export function EcosystemGraphCanvas({
     return map;
   }, [graph.nodes, graph.edges, nodeById]);
 
-  const positionOf = useCallback(
-    (node: GraphNode) => draggedPositions[node.id] ?? { x: node.x, y: node.y },
-    [draggedPositions],
+  const positions = useMemo(
+    () =>
+      new Map<string, Point>(
+        graph.nodes.map((node) => [node.id, draggedPositions[node.id] ?? { x: node.x, y: node.y }]),
+      ),
+    [graph.nodes, draggedPositions],
   );
 
-  const activeAnchorId = hoveredNodeId ?? selectedId;
+  const anchorId = hoveredNodeId ?? selectedId;
 
   // 1-hop neighbours & 2nd-degree warm bridge paths from the active anchor
-  const { directNeighbourIds, secondDegreeByNode, secondDegreeEdgeKeys } = useMemo(() => {
-    const direct = new Set<string>();
-    const secondMap = new Map<string, { viaId: string; viaName: string }>();
-    const bridgeEdges = new Set<string>();
-
-    if (!activeAnchorId) {
-      return {
-        directNeighbourIds: direct,
-        secondDegreeByNode: secondMap,
-        secondDegreeEdgeKeys: bridgeEdges,
-      };
-    }
-
-    const firstHop = adjacency.get(activeAnchorId);
-    if (firstHop) {
-      for (const neighbourId of firstHop.keys()) {
-        direct.add(neighbourId);
-      }
-      for (const neighbourId of firstHop.keys()) {
-        const viaNode = nodeById.get(neighbourId);
-        const secondHop = adjacency.get(neighbourId);
-        if (!secondHop || !viaNode) continue;
-        for (const candidateId of secondHop.keys()) {
-          if (candidateId === activeAnchorId || direct.has(candidateId)) continue;
-          bridgeEdges.add(edgeKey(neighbourId, candidateId));
-          if (!secondMap.has(candidateId)) {
-            secondMap.set(candidateId, { viaId: neighbourId, viaName: viaNode.name });
-          }
-        }
+  const { directIds, secondDegreeIds, bridgeKeys } = useMemo(() => {
+    const direct = new Set<string>(anchorId ? adjacency.get(anchorId)?.keys() : []);
+    const second = new Set<string>();
+    const bridges = new Set<string>();
+    for (const viaId of direct) {
+      for (const id of adjacency.get(viaId)?.keys() ?? []) {
+        if (id === anchorId || direct.has(id)) continue;
+        bridges.add(edgeKey(viaId, id));
+        second.add(id);
       }
     }
-
-    return {
-      directNeighbourIds: direct,
-      secondDegreeByNode: secondMap,
-      secondDegreeEdgeKeys: bridgeEdges,
-    };
-  }, [activeAnchorId, adjacency, nodeById]);
-
-  // 2nd-degree reach specifically relative to the selected company (for hover preview card)
-  const selectedReach = useMemo(() => {
-    const direct = new Map<string, GraphEdge>();
-    const twoStep = new Map<string, string>();
-    if (!selectedId) return { direct, twoStep };
-    const firstHop = adjacency.get(selectedId);
-    if (!firstHop) return { direct, twoStep };
-    for (const [id, edge] of firstHop) {
-      direct.set(id, edge);
-    }
-    for (const [viaId] of firstHop) {
-      const viaName = nodeById.get(viaId)?.name ?? '';
-      const secondHop = adjacency.get(viaId);
-      if (!secondHop) continue;
-      for (const candidateId of secondHop.keys()) {
-        if (candidateId !== selectedId && !direct.has(candidateId) && !twoStep.has(candidateId)) {
-          twoStep.set(candidateId, viaName);
-        }
-      }
-    }
-    return { direct, twoStep };
-  }, [selectedId, adjacency, nodeById]);
+    return { directIds: direct, secondDegreeIds: second, bridgeKeys: bridges };
+  }, [anchorId, adjacency]);
 
   const comparedEdgeKey = selectedId && comparedId ? edgeKey(selectedId, comparedId) : null;
 
-  // Group territories computed from live positions
-  const territories = useMemo(() => {
-    return graph.groups
-      .map((entry) => {
-        const members = graph.nodes.filter((node) => node.group === entry.id);
-        if (members.length === 0) return null;
-        const pts = members.map((node) => positionOf(node));
-        const cx = pts.reduce((sum, pt) => sum + pt.x, 0) / pts.length;
-        const cy = pts.reduce((sum, pt) => sum + pt.y, 0) / pts.length;
-        const radius = Math.max(...pts.map((pt) => Math.hypot(pt.x - cx, pt.y - cy))) + 64;
-        return {
-          id: entry.id,
-          label: entry.label,
-          cx,
-          cy,
-          radius,
-          tone: groupTone(entry.id),
-        };
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [graph.groups, graph.nodes, positionOf]);
+  // --- What is drawn, and how strongly ---
 
-  // Helper to compute a camera box framing a set of nodes
-  const frameNodes = useCallback(
-    (nodes: readonly GraphNode[], padding = 110) => {
-      if (nodes.length === 0) {
-        animateViewTo(DEFAULT_VIEW);
-        return;
-      }
-      if (nodes.length === 1) {
-        const pt = positionOf(nodes[0]!);
-        const w = 480;
-        const h = (w / WIDTH) * HEIGHT;
-        animateViewTo({ x: pt.x - w / 2, y: pt.y - h / 2, w, h });
-        return;
-      }
-      const pts = nodes.map((n) => positionOf(n));
-      const minX = Math.min(...pts.map((p) => p.x)) - padding;
-      const maxX = Math.max(...pts.map((p) => p.x)) + padding;
-      const minY = Math.min(...pts.map((p) => p.y)) - padding;
-      const maxY = Math.max(...pts.map((p) => p.y)) + padding;
-      const boxW = Math.max(MIN_VIEW_W, maxX - minX);
-      const boxH = Math.max((MIN_VIEW_W / WIDTH) * HEIGHT, maxY - minY);
-      const scale = Math.max(boxW / WIDTH, boxH / HEIGHT);
-      const w = Math.min(MAX_VIEW_W, WIDTH * scale);
-      const h = (w / WIDTH) * HEIGHT;
-      const cx = (minX + maxX) / 2;
-      const cy = (minY + maxY) / 2;
-      animateViewTo({ x: cx - w / 2, y: cy - h / 2, w, h });
-    },
-    [animateViewTo, positionOf],
+  const units = unitsPerPixel(camera, world, stage);
+  const labelUnits = zoomStep(units);
+
+  const territories = useMemo(
+    () =>
+      graph.groups
+        .filter((entry) => entry.members > 2)
+        .sort((a, b) => b.members - a.members || a.id - b.id)
+        .filter((entry, rank) => rank < MAX_TERRITORIES || entry.id === group)
+        .map((entry): Territory => {
+          const points = graph.nodes
+            .filter((node) => node.group === entry.id)
+            .map((node) => ({ ...positions.get(node.id)!, radius: node.radius }));
+          const cx = points.reduce((sum, pt) => sum + pt.x, 0) / points.length;
+          const cy = points.reduce((sum, pt) => sum + pt.y, 0) / points.length;
+          return {
+            id: entry.id,
+            // The full name is on the filter above. Here the first word of it has to do.
+            label: groupName(entry, t).split(' · ')[0]!,
+            cx,
+            cy,
+            radius:
+              Math.max(...points.map((pt) => Math.hypot(pt.x - cx, pt.y - cy) + pt.radius)) + 34,
+            tone: groupTone(entry.id),
+            dimmed: group !== 'all' && group !== entry.id,
+          };
+        }),
+    [graph.groups, graph.nodes, positions, group, t],
+  );
+  /** The selected company's matches: with it, what the reader is looking at. */
+  const nearIds = useMemo(
+    () => new Set(selectedId ? adjacency.get(selectedId)?.keys() : []),
+    [selectedId, adjacency],
+  );
+  const namedTerritories = useMemo(() => {
+    const inFront = graph.nodes.filter((node) => node.id === selectedId || nearIds.has(node.id));
+    // Names that would run into each other are left out, smallest groups first.
+    const named = new Map<number, Reserved>();
+    for (const { id, label, cx, cy, radius } of territories) {
+      const spot = {
+        x: cx / labelUnits,
+        y: (cy - radius) / labelUnits + 10,
+        halfWidth: label.length * 4.2 + 6,
+      };
+      if (spot.y < 12 || spot.x < spot.halfWidth) continue;
+      if (spot.x + spot.halfWidth > world.width / labelUnits) continue;
+      const clear = [...named.values()].every(
+        (other) =>
+          Math.abs(other.y - spot.y) > 20 ||
+          Math.abs(other.x - spot.x) > other.halfWidth + spot.halfWidth,
+      );
+      if (!clear) continue;
+      const covered = inFront.some((node) => {
+        const { x, y } = positions.get(node.id)!;
+        const r = node.radius / labelUnits + 6;
+        return (
+          Math.abs(x / labelUnits - spot.x) < spot.halfWidth + r &&
+          Math.abs(y / labelUnits - spot.y) < 8 + r
+        );
+      });
+      if (covered) continue;
+      named.set(id, spot);
+      if (named.size === (stage.width < NARROW_STAGE ? 3 : MAX_NAMED_TERRITORIES)) break;
+    }
+    return named;
+  }, [
+    territories,
+    labelUnits,
+    world.width,
+    stage.width,
+    graph.nodes,
+    selectedId,
+    nearIds,
+    positions,
+  ]);
+
+  const arcs = useMemo(
+    () =>
+      graph.edges.flatMap((edge) => {
+        const from = positions.get(edge.source);
+        const to = positions.get(edge.target);
+        if (!from || !to) return [];
+        const key = edgeKey(edge.source, edge.target);
+        // How much of the line shows between the two circles.
+        const open =
+          Math.hypot(from.x - to.x, from.y - to.y) -
+          nodeById.get(edge.source)!.radius -
+          nodeById.get(edge.target)!.radius;
+        return [{ edge, key, open, geometry: arcGeometry(from, to, key) }];
+      }),
+    [graph.edges, nodeById, positions],
   );
 
+  // Names are arranged for the part of the map being shown, once it stops
+  // moving. Rearranging them on every frame would make them jump about.
+  const [settled, setSettled] = useState(camera);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(camera), 120);
+    return () => clearTimeout(timer);
+  }, [camera]);
+  const area = useMemo(() => visibleArea(settled, world, stage), [settled, world, stage]);
+
+  const labels = useMemo(() => {
+    const always = new Set(selectedId ? [selectedId] : []);
+    const rank = (node: GraphNode) => (node.id === comparedId ? 0 : nearIds.has(node.id) ? 1 : 2);
+    const ordered = graph.nodes
+      .filter((node) => filteredIds.has(node.id) || always.has(node.id))
+      .sort((a, b) => rank(a) - rank(b));
+    const badge = arcs.find(
+      ({ key, open }) => key === comparedEdgeKey && open / labelUnits > ROOM_FOR_BADGE,
+    )?.geometry;
+    return placeLabels(ordered, positions, area, labelUnits, always, nearIds, [
+      ...(badge ? [{ x: badge.mx / labelUnits, y: badge.my / labelUnits, halfWidth: 22 }] : []),
+      ...namedTerritories.values(),
+    ]);
+  }, [
+    graph.nodes,
+    nearIds,
+    selectedId,
+    comparedId,
+    comparedEdgeKey,
+    filteredIds,
+    positions,
+    area,
+    labelUnits,
+    arcs,
+    namedTerritories,
+  ]);
+
+  const hoveredLabel = useMemo(() => {
+    const node = hoveredNodeId ? nodeById.get(hoveredNodeId) : undefined;
+    if (!node || labels.has(node.id)) return null;
+    const spot = placeLabels([node], positions, area, labelUnits, new Set([node.id]));
+    const place = spot.get(node.id);
+    return place ? { node, ...place } : null;
+  }, [hoveredNodeId, nodeById, labels, positions, area, labelUnits]);
+
+  const focusing = lens === 'focus' && anchorId !== null;
+
+  // Connections of companies the filters leave out are not drawn.
+  const shownArcs = useMemo(
+    () => arcs.filter(({ edge }) => filteredIds.has(edge.source) && filteredIds.has(edge.target)),
+    [arcs, filteredIds],
+  );
+  const backdrop = useMemo(
+    () => shownArcs.map(({ geometry }) => geometry.d).join(' '),
+    [shownArcs],
+  );
+
+  /** Null when the backdrop is all this connection gets. */
+  const kindOf = (edge: GraphEdge, key: string): EdgeKind | null => {
+    if (key === comparedEdgeKey) return 'compared';
+    if (edge.source === anchorId || edge.target === anchorId) return 'direct';
+    if (bridgeKeys.has(key)) return 'bridge';
+    return focusing ? null : 'ambient';
+  };
+
+  const opacityOf = (id: string): number => {
+    if (!filteredIds.has(id)) return 0.22;
+    if (!focusing || id === selectedId || id === anchorId || directIds.has(id)) return 1;
+    return secondDegreeIds.has(id) ? 0.78 : 0.3;
+  };
+
+  // The Tab key stops at one company: the last one visited, else the selected one.
+  const reachableId = useMemo(() => {
+    for (const id of [focusedId, selectedId]) if (id && filteredIds.has(id)) return id;
+    return graph.nodes.find((node) => filteredIds.has(node.id))?.id ?? null;
+  }, [focusedId, selectedId, filteredIds, graph.nodes]);
+
+  // --- Moving the view ---
+
+  const fitMap = useCallback(() => {
+    if (group === 'all') {
+      glideTo(wholeMap(world));
+      return;
+    }
+    const members = graph.nodes.filter((node) => matchesGroup(node, group, groupById));
+    glideTo(
+      frame(
+        members.map((node) => positions.get(node.id)!),
+        world,
+        stage,
+        80,
+      ),
+    );
+  }, [group, glideTo, world, stage, graph.nodes, groupById, positions]);
+
   // Auto-frame when switching group pills
-  const previousGroupRef = useRef<number | 'all'>(group);
+  const previousGroupRef = useRef<GroupFilter>(group);
   useEffect(() => {
     if (previousGroupRef.current === group) return;
     previousGroupRef.current = group;
-    if (group === 'all') {
-      animateViewTo(DEFAULT_VIEW);
-    } else {
-      const members = graph.nodes.filter((node) => node.group === group);
-      frameNodes(members, 120);
-    }
-  }, [group, graph.nodes, animateViewTo, frameNodes]);
+    fitMap();
+  }, [group, fitMap]);
+
+  const centerOn = useCallback(
+    (id: string, widest: number) => {
+      const point = positions.get(id);
+      if (!point) return;
+      glideTo({ cx: point.x, cy: point.y, w: Math.min(cameraRef.current.w, widest) });
+    },
+    [positions, glideTo],
+  );
+
+  /** Follows a company that was chosen, by keyboard or in the directory, outside the current view. */
+  const bringIntoView = useCallback(
+    (id: string) => {
+      const point = positions.get(id);
+      if (!point) return;
+      const { cx, cy, w } = cameraRef.current;
+      const h = viewHeight(cameraRef.current, world);
+      if (Math.abs(point.x - cx) > w * 0.45 || Math.abs(point.y - cy) > h * 0.42) {
+        glideTo({ cx: point.x, cy: point.y, w });
+      }
+    },
+    [positions, world, glideTo],
+  );
+  const previousSelectedRef = useRef(selectedId);
+  useEffect(() => {
+    if (previousSelectedRef.current === selectedId) return;
+    previousSelectedRef.current = selectedId;
+    if (selectedId) bringIntoView(selectedId);
+  }, [selectedId, bringIntoView]);
 
   // Smooth glide when inspector quick-focus requests focusing a company
   const lastFocusNonceRef = useRef<number>(0);
   useEffect(() => {
     if (!focusRequest || focusRequest.nonce === lastFocusNonceRef.current) return;
     lastFocusNonceRef.current = focusRequest.nonce;
-    const node = nodeById.get(focusRequest.id);
-    if (!node) return;
-    const pt = positionOf(node);
-    const current = viewRef.current;
-    const targetW = Math.min(current.w, 560);
-    const targetH = (targetW / WIDTH) * HEIGHT;
-    animateViewTo({ x: pt.x - targetW / 2, y: pt.y - targetH / 2, w: targetW, h: targetH });
-  }, [focusRequest, nodeById, positionOf, animateViewTo]);
+    centerOn(focusRequest.id, 560);
+  }, [focusRequest, centerOn]);
 
-  // Ctrl / Cmd + wheel zoom without hijacking normal page scroll
+  const zoomBy = (factor: number) =>
+    glideTo(zoomAt(cameraRef.current, world, stage, factor, { x: 0, y: 0 }));
+
+  // Ctrl / Cmd + wheel, trackpad pinch and two fingers zoom. A plain wheel and
+  // one finger are left to the browser, so the page scrolls past the map.
   useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+    const fromMiddle = (x: number, y: number): Point => {
+      const rect = svg.getBoundingClientRect();
+      return { x: x - rect.left - rect.width / 2, y: y - rect.top - rect.height / 2 };
+    };
+
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       cancelAnimation();
-      const rect = el.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const relX = (event.clientX - rect.left) / rect.width;
-      const relY = (event.clientY - rect.top) / rect.height;
-      const factor = event.deltaY < 0 ? 1.16 : 0.86;
-      setView((current) => {
-        const nextW = Math.min(MAX_VIEW_W, Math.max(MIN_VIEW_W, current.w / factor));
-        const nextH = (nextW / WIDTH) * HEIGHT;
-        const anchorX = current.x + relX * current.w;
-        const anchorY = current.y + relY * current.h;
-        return clampView({
-          x: anchorX - relX * nextW,
-          y: anchorY - relY * nextH,
-          w: nextW,
-          h: nextH,
-        });
-      });
+      // A mouse wheel arrives in big steps and a trackpad pinch in tiny ones.
+      const factor = Math.exp(-Math.max(-15, Math.min(15, event.deltaY)) * 0.01);
+      moveTo(
+        zoomAt(cameraRef.current, world, stage, factor, fromMiddle(event.clientX, event.clientY)),
+      );
     };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [cancelAnimation]);
 
-  const zoomBy = (factor: number) => {
-    const current = viewRef.current;
-    const nextW = Math.min(MAX_VIEW_W, Math.max(MIN_VIEW_W, current.w / factor));
-    const nextH = (nextW / WIDTH) * HEIGHT;
-    animateViewTo({
-      x: current.x + (current.w - nextW) / 2,
-      y: current.y + (current.h - nextH) / 2,
-      w: nextW,
-      h: nextH,
+    let pinch: { held: Point; distance: number; from: Camera } | null = null;
+    const fingers = ([a, b]: TouchList) => ({
+      middle: fromMiddle((a!.clientX + b!.clientX) / 2, (a!.clientY + b!.clientY) / 2),
+      distance: Math.max(1, Math.hypot(a!.clientX - b!.clientX, a!.clientY - b!.clientY)),
     });
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 2) {
+        pinch = null;
+        return;
+      }
+      if (event.cancelable) event.preventDefault();
+      cancelAnimation();
+      const { middle, distance } = fingers(event.touches);
+      const from = cameraRef.current;
+      pinch = { held: toMap(from, unitsPerPixel(from, world, stage), middle), distance, from };
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      // Not cancelable means the browser is already scrolling with these fingers.
+      if (!pinch || event.touches.length !== 2 || !event.cancelable) return;
+      event.preventDefault();
+      const { middle, distance } = fingers(event.touches);
+      const { w } = clampCamera(
+        { ...pinch.from, w: (pinch.from.w * pinch.distance) / distance },
+        world,
+      );
+      const units = unitsPerPixel({ ...pinch.from, w }, world, stage);
+      moveTo(
+        clampCamera(
+          { cx: pinch.held.x - middle.x * units, cy: pinch.held.y - middle.y * units, w },
+          world,
+        ),
+      );
+    };
+    const onTouchEnd = () => {
+      pinch = null;
+    };
+
+    const active = { passive: false } as const;
+    svg.addEventListener('wheel', onWheel, active);
+    svg.addEventListener('touchstart', onTouchStart, active);
+    svg.addEventListener('touchmove', onTouchMove, active);
+    svg.addEventListener('touchend', onTouchEnd);
+    svg.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      svg.removeEventListener('wheel', onWheel);
+      svg.removeEventListener('touchstart', onTouchStart);
+      svg.removeEventListener('touchmove', onTouchMove);
+      svg.removeEventListener('touchend', onTouchEnd);
+      svg.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [cancelAnimation, moveTo, world, stage]);
+
+  // Dragging with a mouse or pen: the map from anywhere, or a single company.
+  const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    touching.current = event.pointerType === 'touch';
+    justDragged.current = false;
+    if (touching.current || event.button !== 0) return;
+    cancelAnimation();
+    const pointer = { x: event.clientX, y: event.clientY };
+    const id = (event.target as Element).closest('[data-node]')?.getAttribute('data-node');
+    const from = id ? positions.get(id) : undefined;
+    drag.current =
+      id && from
+        ? { kind: 'node', pointer, id, from, moved: false }
+        : { kind: 'pan', pointer, from: cameraRef.current, moved: false };
   };
 
-  const centerOnSelected = () => {
-    if (!selectedId) return;
-    const node = nodeById.get(selectedId);
-    if (!node) return;
-    const pt = positionOf(node);
-    const current = viewRef.current;
-    const targetW = Math.min(current.w, 540);
-    const targetH = (targetW / WIDTH) * HEIGHT;
-    animateViewTo({ x: pt.x - targetW / 2, y: pt.y - targetH / 2, w: targetW, h: targetH });
-  };
-
-  const fitMap = () => {
-    if (group !== 'all') {
-      const members = graph.nodes.filter((node) => node.group === group);
-      frameNodes(members, 120);
-    } else {
-      animateViewTo(DEFAULT_VIEW);
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const current = drag.current;
+    if (!current) return;
+    const dx = event.clientX - current.pointer.x;
+    const dy = event.clientY - current.pointer.y;
+    if (!current.moved) {
+      if (Math.hypot(dx, dy) <= 4) return;
+      current.moved = true;
+      // Only now: capturing at once would take the click away from the company.
+      event.currentTarget.setPointerCapture?.(event.pointerId);
     }
-  };
-
-  // Pointer handling for both canvas panning and direct node dragging
-  const handleSvgPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const targetEl = event.target as Element;
-    if (targetEl.closest('[data-node]') || targetEl.closest('[data-edge]')) return;
-    cancelAnimation();
-    panDrag.current = {
-      pointerX: event.clientX,
-      pointerY: event.clientY,
-      viewX: viewRef.current.x,
-      viewY: viewRef.current.y,
-      clientWidth: svgRef.current?.getBoundingClientRect().width || WIDTH,
-    };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-
-  const handleNodePointerDown = (event: ReactPointerEvent<SVGGElement>, node: GraphNode) => {
-    event.stopPropagation();
-    cancelAnimation();
-    const pt = positionOf(node);
-    nodeDrag.current = {
-      id: node.id,
-      pointerX: event.clientX,
-      pointerY: event.clientY,
-      startX: pt.x,
-      startY: pt.y,
-      moved: false,
-    };
-    svgRef.current?.setPointerCapture?.(event.pointerId);
-  };
-
-  const handleSvgPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (nodeDrag.current) {
-      const rectWidth = svgRef.current?.getBoundingClientRect().width || WIDTH;
-      const scale = viewRef.current.w / rectWidth;
-      const dxPx = event.clientX - nodeDrag.current.pointerX;
-      const dyPx = event.clientY - nodeDrag.current.pointerY;
-      if (!nodeDrag.current.moved && Math.hypot(dxPx, dyPx) > 4) {
-        nodeDrag.current.moved = true;
-      }
-      if (nodeDrag.current.moved) {
-        const nextX = Math.min(WIDTH - 40, Math.max(40, nodeDrag.current.startX + dxPx * scale));
-        const nextY = Math.min(HEIGHT - 40, Math.max(40, nodeDrag.current.startY + dyPx * scale));
-        const draggedId = nodeDrag.current.id;
-        setDraggedPositions((prev) => ({
-          ...prev,
-          [draggedId]: { x: nextX, y: nextY },
-        }));
-      }
+    if (current.kind === 'pan') {
+      const scale = unitsPerPixel(current.from, world, stage);
+      moveTo(
+        clampCamera(
+          {
+            ...current.from,
+            cx: current.from.cx - dx * scale,
+            cy: current.from.cy - dy * scale,
+          },
+          world,
+        ),
+      );
       return;
     }
-
-    if (!panDrag.current) return;
-    const scale = viewRef.current.w / panDrag.current.clientWidth;
-    setView((current) =>
-      clampView({
-        ...current,
-        x: panDrag.current!.viewX - (event.clientX - panDrag.current!.pointerX) * scale,
-        y: panDrag.current!.viewY - (event.clientY - panDrag.current!.pointerY) * scale,
-      }),
-    );
+    const inside = (value: number, full: number) => Math.min(full - 40, Math.max(40, value));
+    const next = {
+      x: inside(current.from.x + dx * units, world.width),
+      y: inside(current.from.y + dy * units, world.height),
+    };
+    setDraggedPositions((previous) => ({ ...previous, [current.id]: next }));
   };
 
-  const handleSvgPointerUp = () => {
-    if (nodeDrag.current) {
-      const { id, moved } = nodeDrag.current;
-      nodeDrag.current = null;
-      if (!moved) {
-        onSelect(id);
-      }
+  const handlePointerUp = () => {
+    justDragged.current = drag.current?.moved ?? false;
+    drag.current = null;
+  };
+
+  const handleHoverNode = useCallback((id: string | null) => {
+    if (touching.current || drag.current?.moved) return;
+    setHoveredNodeId(id);
+  }, []);
+  const handleHoverEdge = useCallback((key: string | null) => {
+    if (touching.current || drag.current?.moved) return;
+    setHoveredEdgeKey(key);
+  }, []);
+
+  // The parent passes new functions on every render. The map's parts are given
+  // ones that never change, or none of them could be skipped.
+  const callbacks = useRef({ onSelect, onCompareEdge });
+  useEffect(() => {
+    callbacks.current = { onSelect, onCompareEdge };
+  });
+  const handleSelectNode = useCallback((id: string) => {
+    if (!justDragged.current) callbacks.current.onSelect(id);
+  }, []);
+  const handleCompare = useCallback((edge: GraphEdge) => {
+    if (!justDragged.current) callbacks.current.onCompareEdge(edge.source, edge.target);
+  }, []);
+
+  const handleFocusNode = useCallback(
+    (id: string, byKeyboard: boolean) => {
+      setFocusedId(id);
+      if (!byKeyboard) return;
+      setHoveredNodeId(id);
+      bringIntoView(id);
+    },
+    [bringIntoView],
+  );
+
+  const handleKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    const id = (event.target as Element).closest('[data-node]')?.getAttribute('data-node');
+    if (!id) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      onSelect(id);
+      return;
     }
-    panDrag.current = null;
+    if (
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'ArrowDown'
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const shown = new Map([...positions].filter(([other]) => filteredIds.has(other)));
+    shown.set(id, positions.get(id)!);
+    const next = companyInDirection(id, event.key, shown);
+    if (next) {
+      event.currentTarget
+        .querySelector<SVGGElement>(`[data-node=${JSON.stringify(next)}]`)
+        ?.focus({ preventScroll: true });
+    }
   };
 
   const handleBackgroundDoubleClick = (event: ReactMouseEvent<SVGSVGElement>) => {
-    const targetEl = event.target as Element;
-    if (targetEl.closest('[data-node]') || targetEl.closest('[data-edge]')) return;
+    const target = event.target as Element;
+    if (target.closest('[data-node]') || target.closest('[data-edge]')) return;
     fitMap();
   };
 
   const handleMinimapClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    const relX = (event.clientX - rect.left) / rect.width;
-    const relY = (event.clientY - rect.top) / rect.height;
-    const targetCenterX = relX * WIDTH;
-    const targetCenterY = relY * HEIGHT;
-    const current = viewRef.current;
-    animateViewTo({
-      x: targetCenterX - current.w / 2,
-      y: targetCenterY - current.h / 2,
-      w: current.w,
-      h: current.h,
+    glideTo({
+      ...cameraRef.current,
+      cx: ((event.clientX - rect.left) / rect.width) * world.width,
+      cy: ((event.clientY - rect.top) / rect.height) * world.height,
     });
   };
 
-  // Precompute arc geometry for all edges so midpoint badges and lines stay in sync
-  const renderedEdges = useMemo(() => {
-    return graph.edges
-      .map((edge) => {
-        const source = nodeById.get(edge.source);
-        const target = nodeById.get(edge.target);
-        if (!source || !target) return null;
-        const p1 = positionOf(source);
-        const p2 = positionOf(target);
-        const key = edgeKey(edge.source, edge.target);
-        const geom = arcGeometry(p1.x, p1.y, p2.x, p2.y, key);
-        const isDirect =
-          activeAnchorId !== null &&
-          (edge.source === activeAnchorId || edge.target === activeAnchorId);
-        const isBridge = !isDirect && secondDegreeEdgeKeys.has(key);
-        const isCompared = comparedEdgeKey === key;
-        const isHovered = hoveredEdgeKey === key;
-        const bothVisible = filteredIds.has(edge.source) && filteredIds.has(edge.target);
-        return {
-          edge,
-          key,
-          source,
-          target,
-          geom,
-          isDirect,
-          isBridge,
-          isCompared,
-          isHovered,
-          bothVisible,
-        };
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [
-    graph.edges,
-    nodeById,
-    positionOf,
-    activeAnchorId,
-    secondDegreeEdgeKeys,
-    comparedEdgeKey,
-    hoveredEdgeKey,
-    filteredIds,
-  ]);
-
-  // Midpoint badges to display (compared arc + hovered arc if distinct)
-  const midpointBadges = useMemo(() => {
-    return renderedEdges.filter((item) => (item.isCompared || item.isHovered) && item.bothVisible);
-  }, [renderedEdges]);
-
-  // Floating hover preview card info + in-bounds percentage coordinates
+  // How the pointed-at company relates to the selected one
   const hoveredCard = useMemo(() => {
-    if (!hoveredNodeId) return null;
-    const node = nodeById.get(hoveredNodeId);
+    const node = hoveredNodeId ? nodeById.get(hoveredNodeId) : undefined;
     if (!node) return null;
-    const pt = positionOf(node);
-    const relX = (pt.x - view.x) / view.w;
-    const relY = (pt.y - view.y) / view.h;
-    const leftPct = Math.min(72, Math.max(4, relX * 100 + (relX > 0.65 ? -26 : 3)));
-    const topPct = Math.min(72, Math.max(12, relY * 100 - 8));
-    const directEdge = selectedReach.direct.get(node.id);
-    const viaName = selectedReach.twoStep.get(node.id);
-    const connectionCount = adjacency.get(node.id)?.size ?? 0;
-    const groupEntry = groupById.get(node.group);
+    const own = adjacency.get(node.id)!;
+    const direct = selectedId ? own.get(selectedId) : undefined;
+    const via =
+      selectedId && !direct && node.id !== selectedId
+        ? [...(adjacency.get(selectedId)?.keys() ?? [])].find((id) => own.has(id))
+        : undefined;
     return {
       node,
-      leftPct,
-      topPct,
-      directScore: directEdge ? Math.round(directEdge.score * 100) : null,
-      viaName: viaName ?? null,
-      connectionCount,
-      groupLabel: groupEntry?.label ?? `${t('group')} ${node.group + 1}`,
+      directScore: direct ? Math.round(direct.score * 100) : null,
+      viaName: via ? (nodeById.get(via)?.name ?? null) : null,
+      connectionCount: own.size,
+      groupLabel: groupName(groupById.get(node.group), t),
       tone: groupTone(node.group),
     };
-  }, [hoveredNodeId, nodeById, positionOf, view, selectedReach, adjacency, groupById, t]);
+  }, [hoveredNodeId, nodeById, adjacency, selectedId, groupById, t]);
 
-  const isZoomedIn = view.w < WIDTH * 0.92;
+  const cardPlace = (node: GraphNode): CSSProperties => {
+    const point = positions.get(node.id)!;
+    const x = (point.x - camera.cx) / units + stage.width / 2;
+    const y = (point.y - camera.cy) / units + stage.height / 2;
+    const beside = node.radius / units + 14;
+    const fits = x + beside + HOVER_CARD_WIDTH < stage.width;
+    return {
+      left: Math.max(8, fits ? x + beside : x - beside - HOVER_CARD_WIDTH),
+      top: Math.max(8, Math.min(stage.height - 120, y - 40)),
+    };
+  };
+
+  const height = viewHeight(camera, world);
+  const isZoomedIn = camera.w < world.width * 0.92;
   const noMatches = graph.nodes.length > 0 && filteredIds.size === 0;
+  const badges = shownArcs.filter(
+    ({ key, open }) =>
+      key === hoveredEdgeKey || (key === comparedEdgeKey && open / labelUnits > ROOM_FOR_BADGE),
+  );
 
   return (
     <div className="eco-stage-shell">
-      <div ref={stageRef} className="eco-stage-viewport">
-        {/* Top Stage Chrome: Focus / Full map lens + Spatial Controls */}
-        <div className="eco-stage-chrome-top">
-          <div className="eco-lens-group" role="group" aria-label={t('lensLabel')}>
-            <button
-              type="button"
-              className="eco-lens-btn"
-              aria-pressed={lens === 'focus'}
-              onClick={() => setLens('focus')}
-            >
-              {t('lensFocus')}
-            </button>
-            <button
-              type="button"
-              className="eco-lens-btn"
-              aria-pressed={lens === 'full'}
-              onClick={() => setLens('full')}
-            >
-              {t('lensFull')}
-            </button>
-          </div>
-
-          <div className="eco-controls-group">
-            <button
-              type="button"
-              className="eco-icon-btn"
-              onClick={() => zoomBy(1.3)}
-              aria-label={t('zoomIn')}
-              title={t('zoomIn')}
-            >
-              <Plus className="size-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="eco-icon-btn"
-              onClick={() => zoomBy(0.77)}
-              aria-label={t('zoomOut')}
-              title={t('zoomOut')}
-            >
-              <Minus className="size-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="eco-icon-btn"
-              onClick={centerOnSelected}
-              disabled={!selectedId}
-              aria-label={t('centerSelected')}
-              title={t('centerSelected')}
-            >
-              <Crosshair className="size-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="eco-icon-btn"
-              onClick={fitMap}
-              aria-label={t('fitMap')}
-              title={t('fitMap')}
-            >
-              <Maximize2 className="size-4" aria-hidden="true" />
-            </button>
-          </div>
+      {/* The controls have their own row, so nothing on the map can end up under them. */}
+      <div className="eco-stage-bar">
+        <div className="eco-lens-group" role="group" aria-label={t('lensLabel')}>
+          <button
+            type="button"
+            className="eco-lens-btn"
+            aria-pressed={lens === 'focus'}
+            onClick={() => setLens('focus')}
+          >
+            {t('lensFocus')}
+          </button>
+          <button
+            type="button"
+            className="eco-lens-btn"
+            aria-pressed={lens === 'full'}
+            onClick={() => setLens('full')}
+          >
+            {t('lensFull')}
+          </button>
         </div>
+
+        <div className="eco-controls-group">
+          <button
+            type="button"
+            className="eco-icon-btn"
+            onClick={() => zoomBy(1.4)}
+            aria-label={t('zoomIn')}
+            title={t('zoomIn')}
+          >
+            <Plus className="size-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="eco-icon-btn"
+            onClick={() => zoomBy(1 / 1.4)}
+            aria-label={t('zoomOut')}
+            title={t('zoomOut')}
+          >
+            <Minus className="size-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="eco-icon-btn"
+            onClick={() => selectedId && centerOn(selectedId, 540)}
+            disabled={!selectedId}
+            aria-label={t('centerSelected')}
+            title={t('centerSelected')}
+          >
+            <Crosshair className="size-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="eco-icon-btn"
+            onClick={fitMap}
+            aria-label={t('fitMap')}
+            title={t('fitMap')}
+          >
+            <Maximize2 className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div className="eco-stage-viewport">
+        <p id={hintId} className="sr-only">
+          {t('keyboardHint')}
+        </p>
 
         {/* Main Interactive Constellation SVG */}
         <svg
           ref={svgRef}
-          viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+          viewBox={`${camera.cx - camera.w / 2} ${camera.cy - height / 2} ${camera.w} ${height}`}
           className="eco-stage-svg"
-          role="img"
+          style={{ '--eco-unit': units } as CSSProperties}
+          role="group"
           aria-label={t('graphLabel')}
+          aria-describedby={hintId}
           data-lens={lens}
-          onPointerDown={handleSvgPointerDown}
-          onPointerMove={handleSvgPointerMove}
-          onPointerUp={handleSvgPointerUp}
-          onPointerCancel={handleSvgPointerUp}
+          data-dense={graph.nodes.length >= DENSE_MAP || undefined}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onKeyDown={handleKeyDown}
           onDoubleClick={handleBackgroundDoubleClick}
         >
           <defs>
@@ -699,338 +847,85 @@ export function EcosystemGraphCanvas({
               <stop offset="55%" stopColor="#2C5BFF" stopOpacity="0.14" />
               <stop offset="100%" stopColor="#2C5BFF" stopOpacity="0" />
             </radialGradient>
-
-            {territories.map((territory) => (
-              <radialGradient
-                key={`grad-${territory.id}`}
-                id={`eco-terr-${territory.id}`}
-                cx="50%"
-                cy="50%"
-                r="50%"
-              >
-                <stop offset="0%" stopColor={territory.tone.territory} stopOpacity="0.14" />
-                <stop offset="72%" stopColor={territory.tone.territory} stopOpacity="0.045" />
-                <stop offset="100%" stopColor={territory.tone.territory} stopOpacity="0" />
-              </radialGradient>
-            ))}
           </defs>
 
-          {/* Soft Radial Group Territories + Mono Uppercase Territory Labels */}
-          <g pointerEvents="none">
-            {territories.map((territory) => {
-              const territoryDimmed = group !== 'all' && group !== territory.id;
-              return (
-                <g
-                  key={`territory-${territory.id}`}
-                  opacity={territoryDimmed ? 0.22 : 1}
-                  data-territory={territory.id}
-                >
-                  <circle
-                    cx={territory.cx}
-                    cy={territory.cy}
-                    r={territory.radius}
-                    fill={`url(#eco-terr-${territory.id})`}
-                    stroke={territory.tone.territory}
-                    strokeOpacity={0.18}
-                    strokeWidth={1}
-                    strokeDasharray="3 6"
-                  />
-                  <text
-                    x={territory.cx}
-                    y={Math.max(22, territory.cy - territory.radius + 18)}
-                    textAnchor="middle"
-                    className="eco-territory-label"
-                  >
-                    {territory.label}
-                  </text>
-                </g>
+          <MapTerritories territories={territories} named={namedTerritories} />
+
+          <g aria-hidden="true">
+            <MapBackdrop path={backdrop} />
+            {shownArcs.map(({ edge, key, geometry }) => {
+              const kind = kindOf(edge, key);
+              return kind === null ? null : (
+                <MapEdge
+                  key={key}
+                  id={key}
+                  edge={edge}
+                  path={geometry.d}
+                  kind={kind}
+                  hovered={hoveredEdgeKey === key}
+                  lively={!reducedMotion}
+                  onHover={handleHoverEdge}
+                  onCompare={handleCompare}
+                />
               );
             })}
           </g>
 
-          {/* Curved Quadratic Bezier Arcs */}
-          <g>
-            {renderedEdges.map(
-              ({
-                edge,
-                key,
-                source,
-                target,
-                geom,
-                isDirect,
-                isBridge,
-                isCompared,
-                isHovered,
-                bothVisible,
-              }) => {
-                const isFocusLens = lens === 'focus' && activeAnchorId !== null;
-                let stroke = '#64748B';
-                let strokeOpacity = 0.24;
-                let strokeWidth = 1.1 + edge.score * 2.2;
-                let dashArray: string | undefined;
-
-                if (!bothVisible) {
-                  strokeOpacity = 0.05;
-                } else if (isCompared || isHovered) {
-                  stroke = '#5B7EFF';
-                  strokeOpacity = 0.95;
-                  strokeWidth = 2.4 + edge.score * 2.4;
-                } else if (isDirect) {
-                  stroke = '#2C5BFF';
-                  strokeOpacity = 0.72;
-                  strokeWidth = 1.6 + edge.score * 2.4;
-                } else if (isBridge) {
-                  stroke = '#8FA4C8';
-                  strokeOpacity = isFocusLens ? 0.42 : 0.34;
-                  strokeWidth = 1.25;
-                  dashArray = '4 5';
-                } else if (isFocusLens) {
-                  stroke = '#475569';
-                  strokeOpacity = 0.07;
-                  strokeWidth = 1;
-                } else {
-                  stroke = '#8FA4C8';
-                  strokeOpacity = 0.28;
-                  strokeWidth = 1.1 + edge.score * 2;
-                }
-
-                const scorePct = Math.round(edge.score * 100);
-                const showBead =
-                  !reducedMotion && bothVisible && (isCompared || isHovered || isDirect);
-
-                return (
-                  <g key={key}>
-                    {/* Base curved arc */}
-                    <path
-                      d={geom.d}
-                      fill="none"
-                      stroke={stroke}
-                      strokeOpacity={strokeOpacity}
-                      strokeWidth={strokeWidth}
-                      strokeDasharray={dashArray}
-                      strokeLinecap="round"
-                      className="eco-arc"
-                      data-edge-kind={
-                        isCompared
-                          ? 'compared'
-                          : isDirect
-                            ? 'direct'
-                            : isBridge
-                              ? 'bridge'
-                              : 'ambient'
-                      }
-                    />
-
-                    {/* Flowing signal dashes on active / compared arc */}
-                    {bothVisible && (isCompared || isHovered) && (
-                      <path
-                        d={geom.d}
-                        fill="none"
-                        stroke="#AEC5FF"
-                        strokeOpacity={0.85}
-                        strokeWidth={1.6}
-                        strokeLinecap="round"
-                        className="eco-arc-flow"
-                        pointerEvents="none"
-                      />
-                    )}
-
-                    {/* Traveling SVG light-bead along active/compared arcs */}
-                    {showBead && (
-                      <circle
-                        r={isCompared || isHovered ? 3.1 : 2.1}
-                        fill={isCompared || isHovered ? '#FFFFFF' : '#AEC5FF'}
-                        fillOpacity={isCompared || isHovered ? 0.95 : 0.75}
-                        pointerEvents="none"
-                      >
-                        <animateMotion
-                          dur={isCompared || isHovered ? '2.4s' : '3.6s'}
-                          repeatCount="indefinite"
-                          path={geom.d}
-                        />
-                      </circle>
-                    )}
-
-                    {/* Generous interactive hit path for clicking connections */}
-                    {bothVisible && (
-                      <path
-                        d={geom.d}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth={14}
-                        className="cursor-pointer outline-none"
-                        data-edge={key}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={t('inspectConnection', {
-                          source: source.name,
-                          target: target.name,
-                          score: scorePct,
-                        })}
-                        onMouseEnter={() => setHoveredEdgeKey(key)}
-                        onMouseLeave={() => setHoveredEdgeKey(null)}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onCompareEdge(edge.source, edge.target);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            onCompareEdge(edge.source, edge.target);
-                          }
-                        }}
-                      />
-                    )}
-                  </g>
-                );
-              },
-            )}
-          </g>
-
-          {/* Architectural Nodes */}
           <g>
             {graph.nodes.map((node) => {
-              const pt = positionOf(node);
-              const radius = nodeRadius(node);
-              const tone = groupTone(node.group);
-              const isSelected = node.id === selectedId;
-              const isHovered = node.id === hoveredNodeId;
-              const isHub = hubIds.has(node.id);
-              const isVisible = filteredIds.has(node.id);
-              const isDirect = directNeighbourIds.has(node.id);
-              const isSecondDegree = secondDegreeByNode.has(node.id);
-              const isFocusLens = lens === 'focus' && activeAnchorId !== null;
-
-              const dimmed =
-                !isVisible ||
-                (isFocusLens &&
-                  !isSelected &&
-                  node.id !== activeAnchorId &&
-                  !isDirect &&
-                  !isSecondDegree);
-
-              const subtleBridge = isFocusLens && isSecondDegree && !isSelected && !isHovered;
-
-              const labelText = shortLabel(node.name);
-              const pillWidth = Math.max(54, Math.min(144, labelText.length * 7.1 + 18));
-              const monogram = companyMonogram(node.name);
-
-              const ariaLabel = node.headcount
-                ? `${node.name}, ${t('employees', { count: node.headcount })}`
-                : node.name;
-
+              const { x, y } = positions.get(node.id)!;
               return (
-                <g
+                <MapNode
                   key={node.id}
-                  data-node={node.id}
-                  transform={`translate(${pt.x} ${pt.y})`}
-                  className="eco-node-group"
-                  opacity={dimmed ? 0.22 : subtleBridge ? 0.78 : 1}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={ariaLabel}
-                  aria-pressed={isSelected}
-                  onPointerDown={(event) => handleNodePointerDown(event, node)}
-                  onClick={(event) => {
-                    // Keyboard/programmatic clicks (mouse clicks are handled on pointerUp when not dragging)
-                    if (event.detail === 0) onSelect(node.id);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      onSelect(node.id);
-                    }
-                  }}
-                  onMouseEnter={() => setHoveredNodeId(node.id)}
-                  onMouseLeave={() => setHoveredNodeId(null)}
-                  onFocus={() => setHoveredNodeId(node.id)}
-                  onBlur={() => setHoveredNodeId(null)}
-                >
-                  <title>{node.name}</title>
-
-                  {/* Single glowing emphasis aura + breathing focus ring on selected company only */}
-                  {isSelected && (
-                    <>
-                      <circle r={radius + 26} fill="url(#eco-selected-aura)" pointerEvents="none" />
-                      <circle
-                        r={radius + 9}
-                        fill="none"
-                        stroke="#8DA4FF"
-                        strokeWidth={1.6}
-                        className="eco-breathe-ring"
-                        pointerEvents="none"
-                      />
-                    </>
-                  )}
-
-                  {/* Subtle dashed orbital ring on top-centrality hubs */}
-                  {isHub && (
-                    <circle
-                      r={radius + 5.5}
-                      fill="none"
-                      stroke={isSelected ? '#AEC5FF' : '#8DA4FF'}
-                      strokeOpacity={isSelected ? 0.9 : 0.52}
-                      strokeWidth={1.25}
-                      strokeDasharray="3 4"
-                      pointerEvents="none"
-                    />
-                  )}
-
-                  {/* Main company circle */}
-                  <circle
-                    r={radius}
-                    fill={tone.fill}
-                    stroke={isSelected ? '#FFFFFF' : isHovered ? '#AEC5FF' : '#0F1629'}
-                    strokeWidth={isSelected ? 2.6 : 2}
-                    className="eco-node-circle"
-                  />
-
-                  {/* 2-letter company monogram */}
-                  <text
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontSize={radius >= 19 ? 11 : 9.5}
-                    className="eco-node-monogram"
-                  >
-                    {monogram}
-                  </text>
-
-                  {/* Dark translucent pill backdrop behind label so crossing arcs never reduce legibility */}
-                  <g transform={`translate(0 ${radius + 17})`} pointerEvents="none">
-                    <rect
-                      x={-pillWidth / 2}
-                      y={-11}
-                      width={pillWidth}
-                      height={22}
-                      rx={10}
-                      fill={isSelected ? 'rgba(44, 91, 255, 0.92)' : 'rgba(11, 17, 32, 0.86)'}
-                      stroke={isSelected ? 'rgba(174, 197, 255, 0.7)' : 'rgba(148, 163, 184, 0.22)'}
-                      strokeWidth={1}
-                    />
-                    <text
-                      y={3.5}
-                      textAnchor="middle"
-                      className="eco-node-label"
-                      style={{ direction: 'inherit' }}
-                    >
-                      {labelText}
-                    </text>
-                  </g>
-                </g>
+                  node={node}
+                  x={x}
+                  y={y}
+                  ariaLabel={
+                    node.headcount
+                      ? `${node.name}, ${t('employees', { count: node.headcount })}`
+                      : node.name
+                  }
+                  selected={node.id === selectedId}
+                  hovered={node.id === hoveredNodeId}
+                  hub={hubIds.has(node.id)}
+                  opacity={opacityOf(node.id)}
+                  showInitials={node.radius / labelUnits >= 9}
+                  reachable={node.id === reachableId}
+                  onHover={handleHoverNode}
+                  onFocus={handleFocusNode}
+                  onSelect={handleSelectNode}
+                />
               );
             })}
           </g>
 
-          {/* Crisp Midpoint Match Percentage Pills at t = 0.5 of compared / hovered arc */}
-          <g pointerEvents="none">
-            {midpointBadges.map(({ key, edge, geom }) => {
-              const pct = `${Math.round(edge.score * 100)}%`;
+          <g pointerEvents="none" aria-hidden="true">
+            {graph.nodes.map((node) => {
+              const label = labels.get(node.id);
+              if (!label) return null;
+              const { x, y } = positions.get(node.id)!;
               return (
-                <g
-                  key={`badge-${key}`}
-                  transform={`translate(${geom.mx} ${geom.my})`}
-                  data-midpoint-badge="true"
-                >
+                <MapLabel
+                  key={node.id}
+                  name={node.name}
+                  x={x}
+                  y={y}
+                  dx={label.dx}
+                  dy={label.dy}
+                  selected={node.id === selectedId}
+                  opacity={opacityOf(node.id)}
+                />
+              );
+            })}
+
+            {/* Crisp Midpoint Match Percentage Pills at t = 0.5 of compared / hovered arc */}
+            {badges.map(({ key, edge, geometry }) => (
+              <g
+                key={key}
+                transform={`translate(${geometry.mx} ${geometry.my})`}
+                data-midpoint-badge="true"
+              >
+                <g className="eco-screen-size">
                   <rect
                     x={-21}
                     y={-11}
@@ -1041,12 +936,23 @@ export function EcosystemGraphCanvas({
                     stroke="#2C5BFF"
                     strokeWidth={1.5}
                   />
-                  <text y={3.5} textAnchor="middle" className="eco-midpoint-text">
-                    {pct}
+                  <text y={4} textAnchor="middle" className="eco-midpoint-text">
+                    {t('signalScore', { score: Math.round(edge.score * 100) })}
                   </text>
                 </g>
-              );
-            })}
+              </g>
+            ))}
+
+            {hoveredLabel && (
+              <MapLabel
+                name={hoveredLabel.node.name}
+                {...positions.get(hoveredLabel.node.id)!}
+                dx={hoveredLabel.dx}
+                dy={hoveredLabel.dy}
+                selected={false}
+                opacity={1}
+              />
+            )}
           </g>
         </svg>
 
@@ -1055,23 +961,22 @@ export function EcosystemGraphCanvas({
           <div
             className="eco-hover-card"
             data-hover-card="true"
-            style={{
-              left: `${hoveredCard.leftPct}%`,
-              top: `${hoveredCard.topPct}%`,
-            }}
+            style={cardPlace(hoveredCard.node)}
           >
-            <p className="eco-hover-card-name">{hoveredCard.node.name}</p>
+            <p className="eco-hover-card-name" dir="auto">
+              {hoveredCard.node.name}
+            </p>
             <div className="eco-hover-card-meta">
               <span
                 className="eco-group-dot"
                 style={{ backgroundColor: hoveredCard.tone.fill }}
                 aria-hidden="true"
               />
-              <span>{hoveredCard.groupLabel}</span>
+              <bdi>{hoveredCard.groupLabel}</bdi>
               {hoveredCard.node.hqCity && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>{hoveredCard.node.hqCity}</span>
+                  <bdi>{hoveredCard.node.hqCity}</bdi>
                 </>
               )}
             </div>
@@ -1083,9 +988,7 @@ export function EcosystemGraphCanvas({
                 </span>
               ) : hoveredCard.viaName !== null ? (
                 <span className="eco-hover-badge eco-hover-badge--bridge">
-                  {hoveredCard.viaName
-                    ? t('twoStepVia', { name: hoveredCard.viaName })
-                    : t('twoStepReach')}
+                  {t('twoStepVia', { name: isolate(hoveredCard.viaName) })}
                 </span>
               ) : null}
             </div>
@@ -1108,49 +1011,24 @@ export function EcosystemGraphCanvas({
               }
             }}
           >
-            <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} aria-hidden="true">
-              {graph.edges.map((edge) => {
-                const s = nodeById.get(edge.source);
-                const tgt = nodeById.get(edge.target);
-                if (!s || !tgt) return null;
-                const p1 = positionOf(s);
-                const p2 = positionOf(tgt);
-                return (
-                  <line
-                    key={`mini-${edge.source}-${edge.target}`}
-                    x1={p1.x}
-                    y1={p1.y}
-                    x2={p2.x}
-                    y2={p2.y}
-                    stroke="#64748B"
-                    strokeOpacity={0.35}
-                    strokeWidth={3}
-                  />
-                );
-              })}
-              {graph.nodes.map((node) => {
-                const pt = positionOf(node);
-                const isSel = node.id === selectedId;
-                return (
-                  <circle
-                    key={`mini-node-${node.id}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isSel ? 18 : 11}
-                    fill={isSel ? '#FFFFFF' : groupTone(node.group).fill}
-                    opacity={filteredIds.has(node.id) ? 0.95 : 0.25}
-                  />
-                );
-              })}
+            <svg viewBox={`0 0 ${world.width} ${world.height}`} aria-hidden="true">
+              <MinimapScene
+                nodes={graph.nodes}
+                edges={graph.edges}
+                positions={positions}
+                world={world}
+                selectedId={selectedId}
+                filteredIds={filteredIds}
+              />
               <rect
-                x={view.x}
-                y={view.y}
-                width={view.w}
-                height={view.h}
-                rx={16}
+                x={camera.cx - camera.w / 2}
+                y={camera.cy - height / 2}
+                width={camera.w}
+                height={height}
                 fill="rgba(44, 91, 255, 0.16)"
                 stroke="#8DA4FF"
-                strokeWidth={8}
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
               />
             </svg>
           </div>
@@ -1172,7 +1050,7 @@ export function EcosystemGraphCanvas({
 
       {/* Quiet Stage Legend & Interaction Hint */}
       <div className="eco-stage-footer">
-        <div className="eco-legend-items" aria-label={t('legendTitle')}>
+        <div className="eco-legend-items" role="group" aria-label={t('legendTitle')}>
           <span className="eco-legend-item">
             <span className="eco-legend-swatch-direct" aria-hidden="true" />
             {t('legendDirect')}
@@ -1186,7 +1064,9 @@ export function EcosystemGraphCanvas({
             {t('legendHub')}
           </span>
         </div>
-        <span className="eco-stage-hint">{t('dragHint')}</span>
+        {/* Which one shows is up to the device: see ecosystem.css. */}
+        <span className="eco-stage-hint eco-stage-hint--pointer">{t('dragHint')}</span>
+        <span className="eco-stage-hint eco-stage-hint--touch">{t('touchHint')}</span>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
+import { SECURITY_HEADERS } from './src/lib/security-headers';
 
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
@@ -11,7 +12,13 @@ const apiInternalUrl = process.env.API_INTERNAL_URL;
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
   transpilePackages: ['@revn/ui'],
+  // proxy.ts replaces the script policy with a stricter one on every page. The API
+  // sets its own headers, which pass through /api unchanged.
+  async headers() {
+    return [{ source: '/((?!api/).*)', headers: SECURITY_HEADERS }];
+  },
   async rewrites() {
     if (!apiInternalUrl) return [];
     return [{ source: '/api/:path*', destination: `${apiInternalUrl}/:path*` }];

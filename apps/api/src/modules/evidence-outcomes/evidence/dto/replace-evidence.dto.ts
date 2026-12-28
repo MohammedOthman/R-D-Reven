@@ -1,5 +1,6 @@
-import { IsDateString, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOmittable, IsRealDate } from '../../../../common/validators';
 import { EVIDENCE_CLASSIFICATIONS, type EvidenceClassificationValue } from '../../classification';
 
 // EVD-04: replacing evidence creates a new version — it never overwrites
@@ -12,11 +13,11 @@ export class ReplaceEvidenceDto {
   source!: string;
 
   @ApiProperty()
-  @IsDateString()
+  @IsRealDate()
   observedAt!: string;
 
   @ApiPropertyOptional({ enum: EVIDENCE_CLASSIFICATIONS })
-  @IsOptional()
+  @IsOmittable()
   @IsIn(EVIDENCE_CLASSIFICATIONS)
   classification?: EvidenceClassificationValue;
 }

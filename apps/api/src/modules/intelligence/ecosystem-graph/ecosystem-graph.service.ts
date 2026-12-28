@@ -1,51 +1,30 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, prisma } from '@revn/db';
+import { withReason } from '../../../common/reason';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
-import { scoreAccounts } from './coupling';
-import { EXAMPLE_ACCOUNTS, EXAMPLE_EDGES } from './example-data';
-import { buildGraph, topKUnion } from './graph';
+import { closestPairsSteps, closestToSteps, pairKey } from './coupling';
+import { EXAMPLE_ACCOUNTS } from './example-data';
+import { buildGraphSteps } from './graph';
+import { finishGently, pause } from './steps';
 import type {
   EcosystemGraph,
   EdgeComponent,
   FeatureAccount,
+  GraphGroup,
+  GraphNode,
   SimilarityEdge,
 } from './ecosystem-graph.types';
-import { CALCULATION_VERSION, SIMILARITY_WEIGHTS } from './ecosystem-graph.types';
+import { CALCULATION_VERSION } from './ecosystem-graph.types';
 
-const EXAMPLE_CALCULATION_VERSION = 'seed/account-graph/2026-11';
-const EXAMPLE_SOURCE = 'SEED';
+/** How many of its strongest connections each company brings to the map. */
+const CONNECTIONS_EACH = 3;
+/** Change this when the layout or the shape of the stored map changes, so stored maps are rebuilt. */
+const MAP_VERSION = `${CALCULATION_VERSION}+map/2`;
+/** Rows read or written at once. Turning rows into objects also holds the event loop. */
+const BATCH = 500;
 
-const edgeKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-
-type AccountRow = {
-  id: string;
-  name: string;
-  technologies: string[];
-  keywords: string[];
-  industryCodes: string[];
-  lists: string[];
-  headcount: number | null;
-  hqCity: string | null;
-  hqCountry: string | null;
-  parentName: string | null;
-  source: string;
-  status: string;
-  updatedAt: Date;
-};
-
-function toFeatureAccount(account: AccountRow): FeatureAccount {
-  return {
-    id: account.id,
-    name: account.name,
-    technologies: account.technologies,
-    keywords: account.keywords,
-    industryCodes: account.industryCodes,
-    lists: account.lists,
-    headcount: account.headcount,
-    hqCity: account.hqCity,
-    hqCountry: account.hqCountry,
-  };
-}
+type StampedAccount = FeatureAccount & { updatedAt: Date };
+type StoredEdge = SimilarityEdge & { id: string; refreshedAt: Date };
 
 function toComponents(value: unknown): EdgeComponent[] {
   if (!Array.isArray(value)) return [];
@@ -75,67 +54,150 @@ function toComponents(value: unknown): EdgeComponent[] {
 
 @Injectable()
 export class EcosystemGraphService {
+  /** Work under way, by what it will produce. Whoever asks for the same thing waits for it. */
+  private readonly running = new Map<string, Promise<unknown>>();
+
+  private shared<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const existing = this.running.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    const started = work().finally(() => this.running.delete(key));
+    this.running.set(key, started);
+    return started;
+  }
+
+  /** The map, as stored if nothing it was built from has changed since. */
   async getGraph(tenantId: string): Promise<EcosystemGraph> {
-    const [accounts, storedEdges] = await Promise.all([
-      prisma.account.findMany({
-        where: { tenantId, status: 'ACTIVE' },
-        orderBy: { name: 'asc' },
+    const fingerprint = await this.fingerprint(tenantId);
+    const stored = await prisma.ecosystemGraphSnapshot.findFirst({
+      where: { tenantId, fingerprint },
+      select: { graph: true },
+    });
+    if (stored) return stored.graph as unknown as EcosystemGraph;
+    return this.shared(`map:${tenantId}:${fingerprint}`, () => this.draw(tenantId, fingerprint));
+  }
+
+  /** Changes whenever a company on the map or a stored connection does. */
+  private async fingerprint(tenantId: string): Promise<string> {
+    const [row] = await prisma.$queryRaw<{ accounts: string; edges: string }[]>`
+      SELECT
+        (SELECT md5(coalesce(string_agg("id" || ':' || "version" || ':' || "updatedAt", ',' ORDER BY "id"), ''))
+           FROM "accounts" WHERE "tenantId" = ${tenantId} AND "status" = 'ACTIVE') AS "accounts",
+        (SELECT md5(coalesce(string_agg("id" || ':' || "refreshedAt", ',' ORDER BY "id"), ''))
+           FROM "account_similarity_edges" WHERE "tenantId" = ${tenantId}) AS "edges"`;
+    return `${MAP_VERSION}:${row!.accounts}:${row!.edges}`;
+  }
+
+  private async draw(tenantId: string, fingerprint: string): Promise<EcosystemGraph> {
+    // Read after the fingerprint was taken. A change in between is stored under
+    // the older fingerprint, which the next reader will no longer be looking for.
+    const accounts = await this.loadAccounts(tenantId);
+    const { edges, stored, refreshedAt } = await this.connections(tenantId, accounts);
+    const graph = await finishGently(
+      buildGraphSteps(accounts, edges, {
+        source: stored ? 'stored' : 'computed',
+        refreshedAt,
       }),
-      prisma.accountSimilarityEdge.findMany({ where: { tenantId } }),
-    ]);
-
-    const features = (accounts as AccountRow[]).map(toFeatureAccount);
-    const activeIds = new Set(features.map((account) => account.id));
-    const edges: SimilarityEdge[] = storedEdges
-      .filter(
-        (edge) =>
-          activeIds.has(edge.sourceAccountId) && activeIds.has(edge.targetAccountId),
-      )
-      .map((edge) => ({
-        source: edge.sourceAccountId,
-        target: edge.targetAccountId,
-        score: edge.score,
-        components: toComponents(edge.components),
-      }));
-
-    if (features.length === 0) {
-      return buildGraph([], [], { source: 'computed' });
-    }
-
-    if (edges.length === 0) {
-      const computed = topKUnion(scoreAccounts(features), 3);
-      const graph = buildGraph(features, computed, { source: 'computed' });
-      return this.withWeights(graph);
-    }
-
-    // A newly added account has no stored edges yet. Compute its strongest
-    // pairs on read so it never appears isolated just because the stored
-    // graph was built before it existed. Stored edges win on duplicates.
-    const connected = new Set<string>();
-    for (const edge of edges) {
-      connected.add(edge.source);
-      connected.add(edge.target);
-    }
-    const isolated = new Set(
-      features.filter((account) => !connected.has(account.id)).map((account) => account.id),
     );
-    if (isolated.size > 0) {
-      const seen = new Set(edges.map((edge) => edgeKey(edge.source, edge.target)));
-      for (const edge of topKUnion(scoreAccounts(features), 3)) {
-        if (!isolated.has(edge.source) && !isolated.has(edge.target)) continue;
-        const key = edgeKey(edge.source, edge.target);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        edges.push(edge);
+    await pause();
+    const json = JSON.stringify(graph);
+    // Raw, because Prisma would copy the whole map value by value on the way in.
+    await prisma.$executeRaw`
+      INSERT INTO "ecosystem_graph_snapshots" ("tenantId", "fingerprint", "graph", "computedAt")
+      VALUES (${tenantId}, ${fingerprint}, ${json}::jsonb, now() AT TIME ZONE 'UTC')
+      ON CONFLICT ("tenantId") DO UPDATE
+        SET "fingerprint" = excluded."fingerprint",
+            "graph" = excluded."graph",
+            "computedAt" = excluded."computedAt"`;
+    return graph;
+  }
+
+  /**
+   * Stored connections, plus fresh ones for any company that has none that
+   * still hold: one that is new, was edited since, or lost its only
+   * connection. Everyone else's stay as they were until the next refresh.
+   */
+  private async connections(tenantId: string, accounts: StampedAccount[]) {
+    const byId = new Map(accounts.map((account) => [account.id, account]));
+    const current = (await this.loadEdges(tenantId)).filter((edge) => stillHolds(edge, byId));
+    const connected = new Set(current.flatMap((edge) => [edge.source, edge.target]));
+    const edges: SimilarityEdge[] = current.map(({ source, target, score, components }) => ({
+      source,
+      target,
+      score,
+      components,
+    }));
+    if (connected.size < accounts.length) {
+      const seen = new Set(edges.map((edge) => pairKey(edge.source, edge.target)));
+      for (const edge of await finishGently(closestPairsSteps(accounts, CONNECTIONS_EACH))) {
+        if (connected.has(edge.source) && connected.has(edge.target)) continue;
+        if (!seen.has(pairKey(edge.source, edge.target))) edges.push(edge);
       }
     }
+    // The map is as old as its oldest stored connection, not as this request.
+    const oldest = current.reduce<Date | undefined>(
+      (earliest, { refreshedAt }) => (earliest && earliest <= refreshedAt ? earliest : refreshedAt),
+      undefined,
+    );
+    return { edges, stored: current.length > 0, refreshedAt: oldest };
+  }
 
-    return this.withWeights(buildGraph(features, edges, { source: 'stored' }));
+  private async loadAccounts(tenantId: string): Promise<StampedAccount[]> {
+    const accounts: StampedAccount[] = [];
+    for (;;) {
+      const page = await prisma.account.findMany({
+        where: { tenantId, status: 'ACTIVE', id: { gt: accounts.at(-1)?.id ?? '' } },
+        orderBy: { id: 'asc' },
+        take: BATCH,
+        select: {
+          id: true,
+          name: true,
+          technologies: true,
+          keywords: true,
+          industryCodes: true,
+          lists: true,
+          headcount: true,
+          hqCity: true,
+          hqCountry: true,
+          updatedAt: true,
+        },
+      });
+      accounts.push(...page);
+      if (page.length < BATCH) return accounts;
+    }
+  }
+
+  private async loadEdges(tenantId: string): Promise<StoredEdge[]> {
+    const edges: StoredEdge[] = [];
+    for (;;) {
+      const page = await prisma.accountSimilarityEdge.findMany({
+        // Connections from an earlier formula, and the invented ones the
+        // example data used to carry, cannot be explained by today's.
+        where: {
+          tenantId,
+          score: { gt: 0 },
+          calculationVersion: CALCULATION_VERSION,
+          id: { gt: edges.at(-1)?.id ?? '' },
+        },
+        orderBy: { id: 'asc' },
+        take: BATCH,
+      });
+      for (const row of page) {
+        edges.push({
+          id: row.id,
+          source: row.sourceAccountId,
+          target: row.targetAccountId,
+          score: row.score,
+          components: toComponents(row.components),
+          refreshedAt: row.refreshedAt,
+        });
+      }
+      if (page.length < BATCH) return edges;
+    }
   }
 
   async getAccount(tenantId: string, accountId: string) {
     const account = await prisma.account.findFirst({
-      where: { tenantId, id: accountId, status: 'ACTIVE' },
+      where: { tenantId, id: accountId },
       include: {
         partnerLinks: {
           include: {
@@ -145,33 +207,33 @@ export class EcosystemGraphService {
         },
       },
     });
-    if (!account) throw new NotFoundException('Account not found.');
+    if (!account) {
+      throw new NotFoundException(
+        withReason('ecosystem.accountNotFound', 'This company was not found.'),
+      );
+    }
 
-    const graph = await this.getGraph(tenantId);
-    const node = graph.nodes.find((item) => item.id === accountId) ?? null;
-    const group = node ? (graph.groups.find((item) => item.id === node.group) ?? null) : null;
-    const accounts = new Map(
+    const { node, group, edges } =
+      account.status === 'ACTIVE'
+        ? await this.placeOf(tenantId, account)
+        : { node: null, group: null, edges: [] };
+
+    const otherId = (edge: SimilarityEdge) =>
+      edge.source === accountId ? edge.target : edge.source;
+    const others = new Map(
       (
         await prisma.account.findMany({
-          where: { tenantId, status: 'ACTIVE' },
+          where: { tenantId, id: { in: edges.map(otherId) } },
           select: { id: true, name: true, headcount: true },
         })
       ).map((row) => [row.id, row]),
     );
-
-    const neighbours = graph.edges
-      .filter((edge) => edge.source === accountId || edge.target === accountId)
-      .map((edge) => {
-        const otherId = edge.source === accountId ? edge.target : edge.source;
-        return {
-          id: otherId,
-          name: accounts.get(otherId)?.name ?? 'Unknown account',
-          headcount: accounts.get(otherId)?.headcount ?? null,
-          score: edge.score,
-          components: edge.components,
-        };
+    const neighbours = edges
+      .flatMap((edge) => {
+        const other = others.get(otherId(edge));
+        return other ? [{ ...other, score: edge.score, components: edge.components }] : [];
       })
-      .sort((a, b) => b.score - a.score);
+      .sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1));
 
     const partners = account.partnerLinks.map((link) => ({
       partnerId: link.partnerId,
@@ -197,6 +259,7 @@ export class EcosystemGraphService {
         lists: account.lists,
         source: account.source,
         status: account.status,
+        version: account.version,
         updatedAt: account.updatedAt.toISOString(),
       },
       group,
@@ -212,101 +275,101 @@ export class EcosystemGraphService {
   }
 
   /**
-   * Pilot-only example data. Idempotent: accounts are matched by name and
-   * edges by their canonical pair. Never runs outside pilot/dev.
+   * Where one company sits, without drawing the map. If the stored map is up
+   * to date, its answer is read out of it. If not, the group is the last one
+   * known and the connections follow the same rule the next map will use:
+   * the stored ones while they hold, otherwise this company's own.
+   */
+  private async placeOf(tenantId: string, account: { id: string; updatedAt: Date }) {
+    const fingerprint = await this.fingerprint(tenantId);
+    const [last] = await prisma.$queryRaw<
+      {
+        fingerprint: string;
+        node: GraphNode | null;
+        edges: SimilarityEdge[];
+        groups: GraphGroup[];
+      }[]
+    >`
+      SELECT "fingerprint",
+        jsonb_path_query_first("graph", '$.nodes[*] ? (@.id == $id)', "vars") AS "node",
+        jsonb_path_query_array("graph", '$.edges[*] ? (@.source == $id || @.target == $id)', "vars") AS "edges",
+        "graph" -> 'groups' AS "groups"
+      FROM "ecosystem_graph_snapshots",
+        LATERAL (SELECT jsonb_build_object('id', ${account.id}::text) AS "vars") v
+      WHERE "tenantId" = ${tenantId}`;
+    const node = last?.node ?? null;
+    const group = node ? (last!.groups.find((entry) => entry.id === node.group) ?? null) : null;
+    if (last?.fingerprint === fingerprint) return { node, group, edges: last.edges };
+
+    const stored = await prisma.accountSimilarityEdge.findMany({
+      where: {
+        tenantId,
+        score: { gt: 0 },
+        calculationVersion: CALCULATION_VERSION,
+        refreshedAt: { gte: account.updatedAt },
+        OR: [{ sourceAccountId: account.id }, { targetAccountId: account.id }],
+        sourceAccount: { status: 'ACTIVE' },
+        targetAccount: { status: 'ACTIVE' },
+      },
+      include: {
+        sourceAccount: { select: { updatedAt: true } },
+        targetAccount: { select: { updatedAt: true } },
+      },
+    });
+    const edges = stored
+      .filter(
+        (edge) =>
+          edge.refreshedAt >= edge.sourceAccount.updatedAt &&
+          edge.refreshedAt >= edge.targetAccount.updatedAt,
+      )
+      .map((edge) => ({
+        source: edge.sourceAccountId,
+        target: edge.targetAccountId,
+        score: edge.score,
+        components: toComponents(edge.components),
+      }));
+    if (edges.length > 0) return { node, group, edges };
+
+    const accounts = await this.loadAccounts(tenantId);
+    return {
+      node,
+      group,
+      edges: await finishGently(closestToSteps(accounts, account.id, CONNECTIONS_EACH)),
+    };
+  }
+
+  /**
+   * Pilot-only example data. Idempotent: accounts are matched by name. The
+   * connections are worked out from the companies' own details like anyone
+   * else's, so refreshing the map afterwards changes nothing.
    */
   async seedExample(tenantId: string, actorId: string) {
-    const accountIds = new Map<string, string>();
-    const featuresByAccount = new Map<
-      string,
-      { technologies: Set<string>; keywords: Set<string> }
-    >();
-    for (const account of EXAMPLE_ACCOUNTS) {
-      featuresByAccount.set(account.name, { technologies: new Set(), keywords: new Set() });
-    }
-    for (const edge of EXAMPLE_EDGES) {
-      const a = featuresByAccount.get(edge.a);
-      const b = featuresByAccount.get(edge.b);
-      for (const tool of edge.tools) {
-        a?.technologies.add(tool);
-        b?.technologies.add(tool);
-      }
-      for (const term of edge.terms) {
-        a?.keywords.add(term);
-        b?.keywords.add(term);
-      }
-    }
-
-    for (const account of EXAMPLE_ACCOUNTS) {
-      const features = featuresByAccount.get(account.name)!;
-      const data = {
-        name: account.name,
-        headcount: account.headcount,
-        hqCity: account.hqCity,
-        hqCountry: account.hqCountry,
-        parentName: account.parentName ?? null,
-        technologies: [...features.technologies].sort(),
-        keywords: [...features.keywords].sort(),
-        industryCodes: [],
-        lists: [],
-        source: EXAMPLE_SOURCE as 'SEED',
-        status: 'ACTIVE' as const,
-        updatedById: actorId,
-      };
-      const existing = await prisma.account.findFirst({
-        where: { tenantId, name: account.name },
-        select: { id: true },
-      });
-      if (existing) {
-        await prisma.account.update({
-          where: { id: existing.id },
-          data: { ...data, version: { increment: 1 } },
+    await prisma.$transaction(async (tx) => {
+      // Loading it twice at once must not add every company twice.
+      await lockEcosystem(tx, tenantId);
+      for (const { name, ...details } of EXAMPLE_ACCOUNTS) {
+        const data = {
+          ...details,
+          parentName: details.parentName ?? null,
+          source: 'SEED' as const,
+          status: 'ACTIVE' as const,
+          updatedById: actorId,
+        };
+        const existing = await tx.account.findFirst({
+          where: { tenantId, name },
+          select: { id: true },
         });
-        accountIds.set(account.name, existing.id);
-      } else {
-        const created = await prisma.account.create({
-          data: { ...data, tenantId, createdById: actorId },
-        });
-        accountIds.set(account.name, created.id);
+        if (existing) {
+          await tx.account.update({
+            where: { id: existing.id },
+            data: { ...data, version: { increment: 1 } },
+          });
+        } else {
+          await tx.account.create({ data: { ...data, name, tenantId, createdById: actorId } });
+        }
       }
-    }
-
-    for (const edge of EXAMPLE_EDGES) {
-      const sourceId = accountIds.get(edge.a);
-      const targetId = accountIds.get(edge.b);
-      if (!sourceId || !targetId) continue;
-      const [sourceAccountId, targetAccountId] =
-        sourceId < targetId ? [sourceId, targetId] : [targetId, sourceId];
-      const components: EdgeComponent[] = [
-        { family: 'technologies', score: edge.technologies, evidence: edge.tools },
-        { family: 'keywords', score: edge.keywords, evidence: edge.terms },
-        { family: 'industries', score: edge.industries, evidence: [] },
-        { family: 'lists', score: edge.lists, evidence: [] },
-      ];
-      await prisma.accountSimilarityEdge.upsert({
-        where: {
-          tenantId_sourceAccountId_targetAccountId: {
-            tenantId,
-            sourceAccountId,
-            targetAccountId,
-          },
-        },
-        update: {
-          score: edge.score,
-          components: components as unknown as Prisma.InputJsonValue,
-          calculationVersion: EXAMPLE_CALCULATION_VERSION,
-          refreshedAt: new Date(),
-        },
-        create: {
-          tenantId,
-          sourceAccountId,
-          targetAccountId,
-          score: edge.score,
-          components: components as unknown as Prisma.InputJsonValue,
-          calculationVersion: EXAMPLE_CALCULATION_VERSION,
-        },
-      });
-    }
+    });
+    const result = await this.recompute(tenantId);
 
     await recordAuditEvent(tenantId, {
       actorId,
@@ -315,59 +378,83 @@ export class EcosystemGraphService {
       objectId: tenantId,
       after: {
         accounts: EXAMPLE_ACCOUNTS.length,
-        edges: EXAMPLE_EDGES.length,
-        calculationVersion: EXAMPLE_CALCULATION_VERSION,
+        edges: result.edges,
+        calculationVersion: CALCULATION_VERSION,
       },
     });
 
-    return { accounts: EXAMPLE_ACCOUNTS.length, edges: EXAMPLE_EDGES.length };
+    return { accounts: EXAMPLE_ACCOUNTS.length, edges: result.edges };
   }
 
   /** Recompute every edge from account features. Owner/Admin only. */
   async rebuild(tenantId: string, actorId: string) {
-    const accounts = (await prisma.account.findMany({
-      where: { tenantId, status: 'ACTIVE' },
-    })) as AccountRow[];
-    const features = accounts.map(toFeatureAccount);
-    const edges = topKUnion(scoreAccounts(features), 3);
-    const nameById = new Map(accounts.map((account) => [account.id, account.name]));
-
-    await prisma.$transaction([
-      prisma.accountSimilarityEdge.deleteMany({ where: { tenantId } }),
-      prisma.accountSimilarityEdge.createMany({
-        data: edges.flatMap((edge) => {
-          if (!nameById.has(edge.source) || !nameById.has(edge.target)) return [];
-          const [sourceAccountId, targetAccountId] =
-            edge.source < edge.target ? [edge.source, edge.target] : [edge.target, edge.source];
-          return [
-            {
-              tenantId,
-              sourceAccountId,
-              targetAccountId,
-              score: edge.score,
-              components: edge.components as unknown as Prisma.InputJsonValue,
-              calculationVersion: CALCULATION_VERSION,
-            },
-          ];
-        }),
-      }),
-    ]);
+    const result = await this.shared(`rebuild:${tenantId}`, () => this.recompute(tenantId));
 
     await recordAuditEvent(tenantId, {
       actorId,
       action: 'ecosystem_graph_rebuilt',
       objectType: 'AccountSimilarityEdge',
       objectId: tenantId,
-      after: { accounts: accounts.length, edges: edges.length },
+      after: result,
     });
+
+    return result;
+  }
+
+  private async recompute(tenantId: string) {
+    // Stamped before the companies are read: an edit made meanwhile is then
+    // newer than its connections, and they are worked out again.
+    const refreshedAt = new Date();
+    const accounts = await this.loadAccounts(tenantId);
+    const edges = await finishGently(closestPairsSteps(accounts, CONNECTIONS_EACH));
+
+    await prisma.$transaction(
+      async (tx) => {
+        // Two rebuilds at once would each delete the old edges, then collide
+        // inserting the same new ones. The second waits and replaces the first.
+        await lockEcosystem(tx, tenantId);
+        await tx.accountSimilarityEdge.deleteMany({ where: { tenantId } });
+        for (let from = 0; from < edges.length; from += BATCH) {
+          const rows = JSON.stringify(
+            edges.slice(from, from + BATCH).map(({ source, target, score, components }) => ({
+              a: source < target ? source : target,
+              b: source < target ? target : source,
+              score,
+              components,
+            })),
+          );
+          // Raw, because `createMany` copies every value on the way in and
+          // held the event loop for over 100 ms at 2,000 companies.
+          await tx.$executeRaw`
+            INSERT INTO "account_similarity_edges"
+              ("id", "tenantId", "sourceAccountId", "targetAccountId", "score", "components",
+               "calculationVersion", "refreshedAt")
+            SELECT gen_random_uuid(), ${tenantId}, "a", "b", "score", "components",
+              ${CALCULATION_VERSION}, ${refreshedAt.toISOString()}::timestamp
+            FROM jsonb_to_recordset(${rows}::jsonb)
+              AS r("a" text, "b" text, "score" float8, "components" jsonb)`;
+        }
+      },
+      { timeout: 30_000 },
+    );
 
     return { accounts: accounts.length, edges: edges.length };
   }
+}
 
-  private withWeights(graph: EcosystemGraph): EcosystemGraph {
-    return {
-      ...graph,
-      provenance: { ...graph.provenance, weights: { ...SIMILARITY_WEIGHTS } },
-    };
-  }
+/** Both companies are on the map, and neither has changed since they were compared. */
+function stillHolds(edge: StoredEdge, accounts: ReadonlyMap<string, StampedAccount>): boolean {
+  const source = accounts.get(edge.source);
+  const target = accounts.get(edge.target);
+  return (
+    source !== undefined &&
+    target !== undefined &&
+    source.updatedAt <= edge.refreshedAt &&
+    target.updatedAt <= edge.refreshedAt
+  );
+}
+
+/** One change to an organization's map at a time. Adding other records does not have to wait. */
+function lockEcosystem(tx: Prisma.TransactionClient, tenantId: string) {
+  return tx.$queryRaw`SELECT 1 FROM "tenants" WHERE "id" = ${tenantId} FOR NO KEY UPDATE`;
 }
