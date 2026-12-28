@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { pilotDestination } from '@/src/lib/auth/pilot-destination';
 import { outcomeVerifiers } from '@/src/lib/outcomes/verifiers';
+import type { Contribution } from '@/src/lib/contributions/types';
+import type { Evidence } from '@/src/lib/evidence/types';
+import type { Outcome } from '@/src/lib/outcomes/types';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 
 describe('pilot task handoffs', () => {
@@ -43,15 +46,44 @@ describe('independent outcome verifier options', () => {
     role,
     status: 'ACTIVE' as const,
   }));
+  const outcome = (fields: Partial<Outcome>) =>
+    ({ createdById: 'nobody', contentEditorIds: [], submittedById: null, ...fields }) as Outcome;
+  const offered = (fields: Partial<Outcome>, submitterId?: string) =>
+    outcomeVerifiers(members, outcome(fields), submitterId).map((m) => m.role);
+
   it('offers only eligible members and excludes the creator regardless of role', () => {
-    expect(outcomeVerifiers(members, 'OWNER').map((m) => m.role)).toEqual(['ADMIN', 'REVIEWER']);
-    expect(outcomeVerifiers(members, 'REVIEWER').map((m) => m.role)).toEqual(['OWNER', 'ADMIN']);
+    expect(offered({ createdById: 'OWNER' })).toEqual(['ADMIN', 'REVIEWER']);
+    expect(offered({ createdById: 'REVIEWER' })).toEqual(['OWNER', 'ADMIN']);
+  });
+  it('excludes everyone who edited, submitted or supplied proof', () => {
+    expect(offered({ contentEditorIds: ['ADMIN'] })).toEqual(['OWNER', 'REVIEWER']);
+    expect(offered({ submittedById: 'ADMIN' })).toEqual(['OWNER', 'REVIEWER']);
+    expect(offered({}, 'ADMIN')).toEqual(['OWNER', 'REVIEWER']);
+    expect(offered({ evidence: [{ createdById: 'OWNER' }] as Evidence[] })).toEqual([
+      'ADMIN',
+      'REVIEWER',
+    ]);
+    expect(offered({ evidence: [{ updatedById: 'OWNER' }] as Evidence[] })).not.toContain('OWNER');
+    expect(offered({ contributions: [{ actorId: 'OWNER' }] as Contribution[] })).not.toContain(
+      'OWNER',
+    );
+    expect(
+      offered({
+        contributions: [
+          { createdById: 'OWNER', evidence: [{ createdById: 'REVIEWER' }] },
+        ] as Contribution[],
+      }),
+    ).toEqual(['ADMIN']);
+  });
+  it('does not offer someone who has left', () => {
+    const left = members.map((m) => ({ ...m, status: 'REMOVED' as const }));
+    expect(outcomeVerifiers(left, outcome({}))).toEqual([]);
   });
   it('leaves no selectable value when nobody independent can verify', () => {
     expect(
       outcomeVerifiers(
         members.filter((m) => ['OWNER', 'MANAGER'].includes(m.role)),
-        'OWNER',
+        outcome({ createdById: 'OWNER' }),
       ),
     ).toEqual([]);
   });

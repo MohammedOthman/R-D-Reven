@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDate, useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -36,18 +36,27 @@ import {
 import { useRouter } from '@/src/i18n/navigation';
 import { updateInitiative, createMilestone, updateMilestone } from '@/src/lib/initiatives/client';
 import { AddActionDialog, UpdateActionDialog } from '@/src/components/actions/ActionDialogs';
-import { ApiError } from '@/src/lib/api/error';
+import { ActionList } from '@/src/components/actions/ActionList';
+import { ConfirmDialog } from '@/src/components/ConfirmDialog';
+import { Fact, FactGrid } from '@/src/components/Fact';
+import { DialogOpener } from '@/src/components/DialogOpener';
+import { FormError } from '@/src/components/FormError';
+import { Parts } from '@/src/components/Parts';
+import { PersonSelect } from '@/src/components/PersonSelect';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useRefresh } from '@/src/lib/use-refresh';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { MemberSummary } from '@/src/lib/members/types';
-import type { Action, ActionStatus } from '@/src/lib/actions/types';
 import {
   COMPLETION_DISPOSITION_VALUES,
   INITIATIVE_HEALTH_VALUES,
   VALID_INITIATIVE_TRANSITIONS,
+  isInitiativeClosed,
   type Initiative,
   type InitiativeStage,
   type Milestone,
 } from '@/src/lib/initiatives/types';
+import { SuccessMeasure, measureField } from './SuccessMeasure';
 
 const WRITE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'MANAGER'];
 const NONE = '__none__';
@@ -63,22 +72,6 @@ const STAGE_TONE: Record<InitiativeStage, 'neutral' | 'accent' | 'positive' | 'c
     CANCELLED: 'alert',
   };
 
-const ACTION_TONE: Record<ActionStatus, 'neutral' | 'accent' | 'positive' | 'caution' | 'alert'> = {
-  OPEN: 'neutral',
-  IN_PROGRESS: 'accent',
-  BLOCKED: 'caution',
-  DONE: 'positive',
-  CANCELLED: 'alert',
-};
-
-function errorMessage(err: unknown, fallback: string): string {
-  if (err instanceof ApiError) {
-    if (err.body.code === 'CONFLICT') return err.body.message;
-    if (err.body.code === 'UNPROCESSABLE_ENTITY') return err.body.message;
-  }
-  return fallback;
-}
-
 export function InitiativeWorkspace({
   tenantId,
   initialInitiative,
@@ -93,47 +86,65 @@ export function InitiativeWorkspace({
   currentRole: MembershipRole;
 }) {
   const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
   const t = useTranslations('initiatives');
+  const apiErrorMessage = useApiErrorMessage();
   const router = useRouter();
+  const [refreshing, refresh] = useRefresh();
   const canWrite = WRITE_ROLES.includes(currentRole);
 
   const initiative = initialInitiative;
+  const closed = isInitiativeClosed(initiative.stage);
+  const canEdit = canWrite && !closed;
   const [editOpen, setEditOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
   const [milestoneOpen, setMilestoneOpen] = useState(false);
   const [actionOpen, setActionOpen] = useState(false);
-  const [editingAction, setEditingAction] = useState<Action | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [editingActionId, setEditingActionId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const busy = submitting || refreshing;
+  const editingAction = initiative.actions?.find((a) => a.id === editingActionId);
   const memberName = (userId: string | null) => members.find((m) => m.id === userId)?.name ?? '—';
 
   const handleSimpleTransition = async (stage: InitiativeStage) => {
-    setBusy(true);
+    setSubmitting(true);
     setError(null);
     try {
       await updateInitiative(tenantId, initiative.id, { version: initiative.version, stage });
-      router.refresh();
+      refresh();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
   };
 
   const handleMilestoneToggle = async (milestone: Milestone) => {
-    setBusy(true);
+    setSubmitting(true);
+    setError(null);
     try {
       await updateMilestone(tenantId, initiative.id, milestone.id, {
         version: milestone.version,
         completed: !milestone.completedAt,
       });
-      router.refresh();
+      refresh();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
-      setBusy(false);
+      setSubmitting(false);
     }
+  };
+
+  const handleCancel = async (reason: string | undefined) => {
+    await updateInitiative(tenantId, initiative.id, {
+      version: initiative.version,
+      stage: 'CANCELLED',
+      lastTransitionReason: reason,
+    });
+    refresh();
   };
 
   const nextStages = VALID_INITIATIVE_TRANSITIONS[initiative.stage];
@@ -146,13 +157,13 @@ export function InitiativeWorkspace({
         description={t('workspaceDescription')}
         actions={
           <Button variant="ghost" onClick={() => router.push('/initiatives')} className="gap-1.5">
-            <ArrowLeft className="size-4" aria-hidden="true" />
+            <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
             {t('backButton')}
           </Button>
         }
       />
 
-      {error && <p className="text-status-alert text-sm">{error}</p>}
+      <FormError message={error} />
 
       <Card>
         <CardContent className="flex flex-col gap-4 pt-5">
@@ -173,52 +184,52 @@ export function InitiativeWorkspace({
                 }
               />
             )}
-            {canWrite && (
-              <Button variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
+            {canEdit && (
+              <DialogOpener busy={busy} variant="ghost" size="sm" onClick={() => setEditOpen(true)}>
                 {t('editButton')}
-              </Button>
+              </DialogOpener>
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('ownerHeader')}
-              </p>
-              <p className="text-ink">{memberName(initiative.ownerId)}</p>
-            </div>
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('startDateLabel')}
-              </p>
-              <p className="text-ink">
-                {initiative.startDate ? formatDate(initiative.startDate) : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('targetDateLabel')}
-              </p>
-              <p className="text-ink">
-                {initiative.targetDate ? formatDate(initiative.targetDate) : '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('visibilityLabel')}
-              </p>
-              <p className="text-ink">{t(`visibility.${initiative.visibility}`)}</p>
-            </div>
-          </div>
+          {canWrite && closed && <p className="text-muted-body text-sm">{t('closedNote')}</p>}
 
-          {initiative.successMeasure && (
-            <div className="text-sm">
-              <p className="text-muted-body text-xs tracking-[var(--tracking-label)] uppercase">
-                {t('successMeasureLabel')}
-              </p>
-              <p className="text-ink">{JSON.stringify(initiative.successMeasure)}</p>
-            </div>
+          <FactGrid>
+            <Fact label={t('ownerHeader')}>{memberName(initiative.ownerId)}</Fact>
+            <Fact label={t('startDateLabel')}>
+              {initiative.startDate ? formatDay(initiative.startDate) : '—'}
+            </Fact>
+            <Fact label={t('targetDateLabel')}>
+              {initiative.targetDate ? formatDay(initiative.targetDate) : '—'}
+            </Fact>
+            <Fact label={t('visibilityLabel')}>{t(`visibility.${initiative.visibility}`)}</Fact>
+            {initiative.completedAt && (
+              <Fact label={t('completedOnLabel')}>{formatDate(initiative.completedAt)}</Fact>
+            )}
+            {initiative.completionDisposition && (
+              <Fact label={t('completionDispositionLabel')}>
+                {t(`disposition.${initiative.completionDisposition}`)}
+              </Fact>
+            )}
+            {initiative.remainingActionsTreatment && (
+              <Fact label={t('remainingActionsTreatmentLabel')}>
+                {t(`treatment.${initiative.remainingActionsTreatment}`)}
+              </Fact>
+            )}
+          </FactGrid>
+          {(initiative.completionOverrideReason || initiative.lastTransitionReason) && (
+            <dl className="flex flex-col gap-4 text-sm">
+              {initiative.completionOverrideReason && (
+                <Fact label={t('completionOverrideReasonLabel')}>
+                  {initiative.completionOverrideReason}
+                </Fact>
+              )}
+              {initiative.lastTransitionReason && (
+                <Fact label={t('transitionReasonLabel')}>{initiative.lastTransitionReason}</Fact>
+              )}
+            </dl>
           )}
+
+          <SuccessMeasure measure={initiative.successMeasure} />
 
           {canWrite && nextStages.length > 0 && (
             <div className="flex flex-col gap-2 border-t border-[var(--border-default)] pt-4">
@@ -226,20 +237,32 @@ export function InitiativeWorkspace({
                 {t('availableTransitionsLabel')}
               </p>
               <div className="flex flex-wrap gap-2">
-                {nextStages.map((stage) => (
-                  <Button
-                    key={stage}
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    loading={busy}
-                    onClick={() =>
-                      stage === 'COMPLETED' ? setCompleteOpen(true) : handleSimpleTransition(stage)
-                    }
-                  >
-                    {t('moveTo', { stage: t(`stage.${stage}`) })}
-                  </Button>
-                ))}
+                {nextStages.map((stage) => {
+                  const label = t('moveTo', { stage: t(`stage.${stage}`) });
+                  return stage === 'COMPLETED' || stage === 'CANCELLED' ? (
+                    <DialogOpener
+                      key={stage}
+                      busy={busy}
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        stage === 'COMPLETED' ? setCompleteOpen(true) : setCancelOpen(true)
+                      }
+                    >
+                      {label}
+                    </DialogOpener>
+                  ) : (
+                    <Button
+                      key={stage}
+                      variant="secondary"
+                      size="sm"
+                      loading={busy}
+                      onClick={() => handleSimpleTransition(stage)}
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -252,8 +275,9 @@ export function InitiativeWorkspace({
             <CardTitle>{t('milestonesTitle')}</CardTitle>
             <CardDescription>{t('milestonesDescription')}</CardDescription>
           </div>
-          {canWrite && (
-            <Button
+          {canEdit && (
+            <DialogOpener
+              busy={busy}
               size="sm"
               variant="secondary"
               onClick={() => setMilestoneOpen(true)}
@@ -261,7 +285,7 @@ export function InitiativeWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addMilestoneButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
@@ -271,19 +295,24 @@ export function InitiativeWorkspace({
             initiative.milestones.map((m) => (
               <div
                 key={m.id}
-                className="flex items-center justify-between rounded-md border border-[var(--border-default)] px-3 py-2"
+                className="flex items-center justify-between gap-3 rounded-md border border-[var(--border-default)] px-3 py-2"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 break-words">
                   <p
                     className={`text-sm font-medium ${m.completedAt ? 'text-muted-body line-through' : 'text-ink'}`}
                   >
                     {m.title}
                   </p>
                   <p className="text-muted-body text-xs">
-                    {formatDate(m.targetDate)} · {memberName(m.ownerId)}
+                    <Parts items={[formatDay(m.targetDate), memberName(m.ownerId)]} />
                   </p>
+                  {m.completionRule && (
+                    <p className="text-muted-body text-xs whitespace-pre-wrap">
+                      {t('completionRuleLabel')}: <bdi>{m.completionRule}</bdi>
+                    </p>
+                  )}
                 </div>
-                {canWrite && (
+                {canEdit && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -316,8 +345,9 @@ export function InitiativeWorkspace({
             <CardTitle>{t('actionsTitle')}</CardTitle>
             <CardDescription>{t('actionsDescription')}</CardDescription>
           </div>
-          {canWrite && (
-            <Button
+          {canEdit && (
+            <DialogOpener
+              busy={busy}
               size="sm"
               variant="secondary"
               onClick={() => setActionOpen(true)}
@@ -325,74 +355,60 @@ export function InitiativeWorkspace({
             >
               <Plus className="size-4" aria-hidden="true" />
               {t('addActionButton')}
-            </Button>
+            </DialogOpener>
           )}
         </CardHeader>
         <CardContent className="flex flex-col gap-2">
-          {!initiative.actions || initiative.actions.length === 0 ? (
-            <EmptyState title={t('noActionsTitle')} />
-          ) : (
-            initiative.actions.map((a) => (
-              <div
-                key={a.id}
-                className="flex items-center justify-between rounded-md border border-[var(--border-default)] px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-ink truncate text-sm font-medium">{a.title}</p>
-                  <p className="text-muted-body truncate text-xs">
-                    {a.assigneeUserId ? memberName(a.assigneeUserId) : a.assigneeExternalName}
-                    {a.dueDate ? ` · ${formatDate(a.dueDate)}` : ''}
-                    {a.blockerReason ? ` · ${a.blockerReason}` : ''}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusBadge label={t(`actionStatus.${a.status}`)} tone={ACTION_TONE[a.status]} />
-                  {canWrite && (
-                    <Button variant="ghost" size="sm" onClick={() => setEditingAction(a)}>
-                      {t('updateButton')}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
+          <ActionList
+            actions={initiative.actions ?? []}
+            emptyTitle={t('noActionsTitle')}
+            memberName={memberName}
+            canWrite={canWrite}
+            parentClosed={closed}
+            busy={busy}
+            onUpdate={(action) => setEditingActionId(action.id)}
+          />
         </CardContent>
       </Card>
 
-      {canWrite && editOpen && (
+      {/* Keyed by version: if newer data lands while a form is open, the form
+          must start again from it. Old fields sent with the new version would
+          pass the conflict check and undo someone's change. */}
+      {canEdit && editOpen && (
         <EditInitiativeDialog
+          key={initiative.version}
           open={editOpen}
           onOpenChange={setEditOpen}
           tenantId={tenantId}
           initiative={initiative}
           members={members}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
 
-      {canWrite && completeOpen && (
+      {canEdit && completeOpen && (
         <CompleteInitiativeDialog
           open={completeOpen}
           onOpenChange={setCompleteOpen}
           tenantId={tenantId}
           initiative={initiative}
           hasBlockedActions={(initiative.actions ?? []).some((a) => a.status === 'BLOCKED')}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
 
-      {canWrite && milestoneOpen && (
+      {canEdit && milestoneOpen && (
         <MilestoneDialog
           open={milestoneOpen}
           onOpenChange={setMilestoneOpen}
           tenantId={tenantId}
           initiativeId={initiative.id}
           members={members}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
 
-      {canWrite && actionOpen && (
+      {canEdit && actionOpen && (
         <AddActionDialog
           open={actionOpen}
           onOpenChange={setActionOpen}
@@ -400,19 +416,31 @@ export function InitiativeWorkspace({
           initiativeId={initiative.id}
           members={members}
           milestones={initiative.milestones ?? []}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
+        />
+      )}
+
+      {canEdit && cancelOpen && (
+        <ConfirmDialog
+          title={t('cancelInitiativeTitle')}
+          description={t('cancelInitiativeDescription', { objective: initiative.objective })}
+          confirmLabel={t('cancelInitiativeConfirm')}
+          reason={{ label: t('reasonOptionalLabel'), hint: t('reasonOptionalHint') }}
+          onConfirm={handleCancel}
+          onClose={() => setCancelOpen(false)}
         />
       )}
 
       {canWrite && editingAction && (
         <UpdateActionDialog
-          open={!!editingAction}
+          key={`${editingAction.id}-${editingAction.version}`}
+          open
           onOpenChange={(next) => {
-            if (!next) setEditingAction(null);
+            if (!next) setEditingActionId(null);
           }}
           tenantId={tenantId}
           action={editingAction}
-          onSaved={() => router.refresh()}
+          onSaved={refresh}
         />
       )}
     </div>
@@ -435,13 +463,16 @@ function EditInitiativeDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('initiatives');
-  const successMeasure = (initiative.successMeasure ?? {}) as Record<string, string>;
+  const apiErrorMessage = useApiErrorMessage();
+  const measure = initiative.successMeasure;
   const [objective, setObjective] = useState(initiative.objective);
-  const [ownerId, setOwnerId] = useState(initiative.ownerId ?? NONE);
+  const [ownerId, setOwnerId] = useState(initiative.ownerId);
   const [health, setHealth] = useState(initiative.health ?? NONE);
-  const [smType, setSmType] = useState(successMeasure.type ?? '');
-  const [smTarget, setSmTarget] = useState(successMeasure.target ?? '');
-  const [smUnit, setSmUnit] = useState(successMeasure.unit ?? '');
+  const [startDate, setStartDate] = useState(initiative.startDate?.slice(0, 10) ?? '');
+  const [targetDate, setTargetDate] = useState(initiative.targetDate?.slice(0, 10) ?? '');
+  const [smType, setSmType] = useState(measureField(measure, 'type'));
+  const [smTarget, setSmTarget] = useState(measureField(measure, 'target'));
+  const [smUnit, setSmUnit] = useState(measureField(measure, 'unit'));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -453,15 +484,19 @@ function EditInitiativeDialog({
       await updateInitiative(tenantId, initiative.id, {
         version: initiative.version,
         objective,
-        ownerId: ownerId === NONE ? null : ownerId,
+        ownerId,
+        startDate: startDate ? new Date(startDate).toISOString() : null,
+        targetDate: targetDate ? new Date(targetDate).toISOString() : null,
         health: health === NONE ? null : (health as Initiative['health'] & string),
         successMeasure:
-          smType || smTarget || smUnit ? { type: smType, target: smTarget, unit: smUnit } : null,
+          smType || smTarget || smUnit
+            ? { ...measure, type: smType, target: smTarget, unit: smUnit }
+            : null,
       });
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -476,7 +511,7 @@ function EditInitiativeDialog({
             <DialogDescription>{t('editDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="edit-objective" label={t('objectiveLabel')}>
             <Input
@@ -488,19 +523,13 @@ function EditInitiativeDialog({
 
           <div className="grid grid-cols-2 gap-4">
             <FormField id="edit-owner" label={t('ownerLabel')}>
-              <Select value={ownerId} onValueChange={setOwnerId}>
-                <SelectTrigger id="edit-owner">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>{t('noneOption')}</SelectItem>
-                  {members.map((m) => (
-                    <SelectItem key={m.id} value={m.id}>
-                      {m.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <PersonSelect
+                id="edit-owner"
+                members={members}
+                value={ownerId}
+                onChange={setOwnerId}
+                emptyLabel={t('noneOption')}
+              />
             </FormField>
             <FormField id="edit-health" label={t('healthLabel')}>
               <Select value={health} onValueChange={setHealth}>
@@ -516,6 +545,23 @@ function EditInitiativeDialog({
                   ))}
                 </SelectContent>
               </Select>
+            </FormField>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <FormField id="edit-start-date" label={t('startDateLabel')}>
+              <DateInput
+                id="edit-start-date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+              />
+            </FormField>
+            <FormField id="edit-target-date" label={t('targetDateLabel')}>
+              <DateInput
+                id="edit-target-date"
+                value={targetDate}
+                onChange={(e) => setTargetDate(e.target.value)}
+              />
             </FormField>
           </div>
 
@@ -571,6 +617,7 @@ function CompleteInitiativeDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('initiatives');
+  const apiErrorMessage = useApiErrorMessage();
   const [disposition, setDisposition] = useState(NONE);
   const [treatment, setTreatment] = useState(NONE);
   const [overrideReason, setOverrideReason] = useState('');
@@ -592,7 +639,7 @@ function CompleteInitiativeDialog({
       onOpenChange(false);
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -607,7 +654,7 @@ function CompleteInitiativeDialog({
             <DialogDescription>{t('completeDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="complete-disposition" label={t('completionDispositionLabel')}>
             <Select value={disposition} onValueChange={setDisposition}>
@@ -692,9 +739,10 @@ function MilestoneDialog({
   onSaved: () => void;
 }) {
   const t = useTranslations('initiatives');
+  const apiErrorMessage = useApiErrorMessage();
   const [title, setTitle] = useState('');
   const [targetDate, setTargetDate] = useState('');
-  const [ownerId, setOwnerId] = useState(NONE);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
   const [completionRule, setCompletionRule] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -707,17 +755,13 @@ function MilestoneDialog({
       await createMilestone(tenantId, initiativeId, {
         title,
         targetDate: new Date(targetDate).toISOString(),
-        ownerId: ownerId === NONE ? undefined : ownerId,
+        ownerId: ownerId ?? undefined,
         completionRule: completionRule || undefined,
       });
       onOpenChange(false);
-      setTitle('');
-      setTargetDate('');
-      setOwnerId(NONE);
-      setCompletionRule('');
       onSaved();
     } catch (err) {
-      setError(errorMessage(err, t('genericError')));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -731,7 +775,7 @@ function MilestoneDialog({
             <DialogTitle>{t('addMilestoneButton')}</DialogTitle>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="milestone-title" label={t('milestoneTitleLabel')}>
             <Input
@@ -750,19 +794,13 @@ function MilestoneDialog({
             />
           </FormField>
           <FormField id="milestone-owner" label={t('ownerLabel')}>
-            <Select value={ownerId} onValueChange={setOwnerId}>
-              <SelectTrigger id="milestone-owner">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>{t('noneOption')}</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <PersonSelect
+              id="milestone-owner"
+              members={members}
+              value={ownerId}
+              onChange={setOwnerId}
+              emptyLabel={t('noneOption')}
+            />
           </FormField>
           <FormField
             id="milestone-rule"

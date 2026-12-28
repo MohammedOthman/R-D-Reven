@@ -41,8 +41,8 @@ export function updateInitiative(
     visibility?: InitiativeVisibility;
     health?: InitiativeHealth | null;
     ownerId?: string | null;
-    startDate?: string;
-    targetDate?: string;
+    startDate?: string | null;
+    targetDate?: string | null;
     completionDisposition?: InitiativeCompletionDisposition;
     remainingActionsTreatment?: RemainingActionsTreatment;
     completionOverrideReason?: string;
@@ -73,8 +73,8 @@ export function updateMilestone(
     version: number;
     title?: string;
     targetDate?: string;
-    ownerId?: string;
-    completionRule?: string;
+    ownerId?: string | null;
+    completionRule?: string | null;
     completed?: boolean;
   },
 ) {

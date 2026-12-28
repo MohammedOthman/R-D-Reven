@@ -25,9 +25,21 @@ export const VALID_REVIEW_TRANSITIONS: Record<ReviewStage, ReviewStage[]> = {
   REOPENED: [],
 };
 
+/** A completed review takes no edits, decisions or new actions. The API enforces it. */
+export const isReviewClosed = (stage: ReviewStage) => stage === 'COMPLETED';
+
 export type ReviewNotesClassification = 'INTERNAL' | 'SHAREABLE';
 
 export const REVIEW_NOTES_CLASSIFICATIONS: ReviewNotesClassification[] = ['INTERNAL', 'SHAREABLE'];
+
+/**
+ * What the partnership looked like when preparation began. It is stored as
+ * JSON and never rewritten, so an old one may lack fields a new one has.
+ */
+export interface ReviewSnapshotData {
+  partnership?: { stage?: string; health?: string | null; nextReviewAt?: string | null } | null;
+  initiatives?: { id?: string; objective?: string; stage?: string; health?: string | null }[];
+}
 
 export interface Review {
   id: string;
@@ -39,10 +51,7 @@ export interface Review {
   notes: string | null;
   notesClassification: ReviewNotesClassification;
   snapshotId: string | null;
-  snapshot: {
-    partnership: Record<string, unknown> | null;
-    initiatives: Record<string, unknown>[];
-  } | null;
+  snapshot: ReviewSnapshotData | null;
   snapshotAt: string | null;
   nextReviewAt: string | null;
   stage: ReviewStage;

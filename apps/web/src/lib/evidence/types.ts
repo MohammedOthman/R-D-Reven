@@ -18,4 +18,5 @@ export interface Evidence {
   version: number;
   createdAt: string;
   createdById: string;
+  updatedById: string;
 }

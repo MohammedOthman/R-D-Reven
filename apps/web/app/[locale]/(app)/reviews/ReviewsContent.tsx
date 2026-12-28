@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -30,7 +30,11 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createReview } from '@/src/lib/reviews/client';
-import { ApiError } from '@/src/lib/api/error';
+import { FormError } from '@/src/components/FormError';
+import { PeoplePicker } from '@/src/components/PeoplePicker';
+import { PersonSelect } from '@/src/components/PersonSelect';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
+import { useTablePaging } from '@/src/lib/table-paging';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -63,8 +67,9 @@ export function ReviewsContent({
   members: MemberSummary[];
   currentRole: MembershipRole;
 }) {
-  const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
   const t = useTranslations('reviews');
+  const paging = useTablePaging();
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
   const [formOpen, setFormOpen] = useState(false);
@@ -93,7 +98,7 @@ export function ReviewsContent({
     {
       key: 'scheduledFor',
       header: t('scheduledForHeader'),
-      render: (r) => formatDate(r.scheduledFor),
+      render: (r) => formatDay(r.scheduledFor),
     },
     {
       key: 'stage',
@@ -130,6 +135,7 @@ export function ReviewsContent({
         onRowClick={(r) => router.push(`/reviews/${r.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
+        {...paging}
       />
 
       {canWrite && formOpen && (
@@ -151,7 +157,8 @@ interface CreateFormValues {
   partnershipId: string;
   scheduledFor: string;
   period: string;
-  ownerId: string;
+  ownerId: string | null;
+  participantUserIds: string[];
 }
 
 function CreateReviewDialog({
@@ -172,12 +179,14 @@ function CreateReviewDialog({
   onCreated: (reviewId: string) => void;
 }) {
   const t = useTranslations('reviews');
+  const apiErrorMessage = useApiErrorMessage();
   const partnerById = new Map(partners.map((p) => [p.id, p]));
   const [values, setValues] = useState<CreateFormValues>({
     partnershipId: NONE,
     scheduledFor: '',
     period: '',
-    ownerId: NONE,
+    ownerId: null,
+    participantUserIds: [],
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -192,12 +201,13 @@ function CreateReviewDialog({
         partnershipId: values.partnershipId,
         scheduledFor: new Date(values.scheduledFor).toISOString(),
         period: values.period || undefined,
-        ownerId: values.ownerId === NONE ? undefined : values.ownerId,
+        ownerId: values.ownerId ?? undefined,
+        participantUserIds: values.participantUserIds,
       });
       onOpenChange(false);
       onCreated(review.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -212,7 +222,7 @@ function CreateReviewDialog({
             <DialogDescription>{t('createDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="review-partnership" label={t('partnershipLabel')}>
             <Select
@@ -251,23 +261,21 @@ function CreateReviewDialog({
           </FormField>
 
           <FormField id="review-owner" label={t('ownerLabel')}>
-            <Select
+            <PersonSelect
+              id="review-owner"
+              members={members}
               value={values.ownerId}
-              onValueChange={(value) => setValues((v) => ({ ...v, ownerId: value }))}
-            >
-              <SelectTrigger id="review-owner">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>{t('noneOption')}</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onChange={(ownerId) => setValues((v) => ({ ...v, ownerId }))}
+              emptyLabel={t('noneOption')}
+            />
           </FormField>
+
+          <PeoplePicker
+            legend={t('participantsLabel')}
+            members={members}
+            value={values.participantUserIds}
+            onChange={(participantUserIds) => setValues((v) => ({ ...v, participantUserIds }))}
+          />
 
           <DialogFooter>
             <DialogClose asChild>

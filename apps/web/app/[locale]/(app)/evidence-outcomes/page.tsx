@@ -1,6 +1,7 @@
 import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { ForbiddenState } from '@revn/ui';
 import { getCurrentTenant } from '@/src/lib/tenant/session';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import { getOutcomes } from '@/src/lib/outcomes/session';
 import { getPartnerships } from '@/src/lib/partnerships/session';
 import { getPartners } from '@/src/lib/partners/session';
@@ -11,6 +12,10 @@ import { EvidenceOutcomesContent } from './EvidenceOutcomesContent';
 // Executive reads, Manager creates, Reviewer verifies if assigned, Admin/
 // Owner have full control. See docs/DECISIONS.md.
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'evidenceOutcomes.title');
+}
 
 export default async function EvidenceOutcomesPage({
   params,

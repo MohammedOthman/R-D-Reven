@@ -18,4 +18,10 @@ export interface Decision {
   decidedAt: string | null;
   version: number;
   createdById: string;
+  /** Everyone who has written its text. None of them may approve it. */
+  contentEditorIds: string[];
 }
+
+/** Mirrors the API's rule, which has the last word: nobody approves their own words. */
+export const wroteDecision = (decision: Decision, userId: string) =>
+  decision.createdById === userId || decision.contentEditorIds.includes(userId);
