@@ -2,6 +2,8 @@ import { notFound } from 'next/navigation';
 import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { ForbiddenState } from '@revn/ui';
 import { getCurrentTenant } from '@/src/lib/tenant/session';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
+import { getCurrentUser } from '@/src/lib/auth/session';
 import { getReview } from '@/src/lib/reviews/session';
 import { getPartnerships } from '@/src/lib/partnerships/session';
 import { getPartners } from '@/src/lib/partners/session';
@@ -9,6 +11,10 @@ import { getMemberDirectory } from '@/src/lib/members/session';
 import { ReviewWorkspace } from './ReviewWorkspace';
 
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER'];
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'reviews.title');
+}
 
 export default async function ReviewDetailPage({
   params,
@@ -24,11 +30,12 @@ export default async function ReviewDetailPage({
     return <ForbiddenState title={t('title')} description={t('description')} />;
   }
 
-  const [review, partnerships, partners, members] = await Promise.all([
+  const [review, partnerships, partners, members, currentUser] = await Promise.all([
     getReview(tenant.id, reviewId),
     getPartnerships(tenant.id),
     getPartners(tenant.id),
     getMemberDirectory(tenant.id),
+    getCurrentUser(),
   ]);
 
   if (!review) {
@@ -47,6 +54,7 @@ export default async function ReviewDetailPage({
       partnerName={partner?.displayName ?? null}
       members={members}
       currentRole={role}
+      currentUserId={currentUser?.id ?? ''}
     />
   );
 }

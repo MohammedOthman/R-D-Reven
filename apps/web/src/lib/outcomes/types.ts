@@ -21,6 +21,10 @@ export const VALID_OUTCOME_TRANSITIONS: Record<OutcomeStatus, OutcomeStatus[]> =
   SUPERSEDED: [],
 };
 
+/** Evidence and contributions can change only before submission or after a request for more. */
+export const isProofOpen = (status: OutcomeStatus) =>
+  status === 'DRAFT' || status === 'VERIFICATION_REQUIRED';
+
 export interface Outcome {
   id: string;
   partnershipId: string;
@@ -31,14 +35,19 @@ export interface Outcome {
   unit: string | null;
   period: string | null;
   status: OutcomeStatus;
+  /** Who was asked to verify. `verifiedById` is who did. */
   verifierId: string | null;
   submittedAt: string | null;
+  submittedById: string | null;
+  verifiedById: string | null;
   verifiedAt: string | null;
   verifierDisposition: string | null;
   rejectionReason: string | null;
   version: number;
   createdAt: string;
   createdById: string;
+  /** Everyone who has written its claim. */
+  contentEditorIds: string[];
   contributions?: Contribution[];
   evidence?: Evidence[];
 }

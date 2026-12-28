@@ -1,6 +1,6 @@
 'use client';
 
-import { useWorkspaceDate } from '@/src/components/WorkspaceFormat';
+import { useWorkspaceDay } from '@/src/components/WorkspaceFormat';
 
 import { useState } from 'react';
 import type { FormEvent } from 'react';
@@ -30,7 +30,9 @@ import {
 } from '@revn/ui';
 import { useRouter } from '@/src/i18n/navigation';
 import { createInitiative } from '@/src/lib/initiatives/client';
-import { ApiError } from '@/src/lib/api/error';
+import { FormError } from '@/src/components/FormError';
+import { PersonSelect } from '@/src/components/PersonSelect';
+import { useApiErrorMessage } from '@/src/lib/api/use-api-error';
 import type { MembershipRole } from '@/src/lib/tenant/types';
 import type { Partner } from '@/src/lib/partners/types';
 import type { Partnership } from '@/src/lib/partnerships/types';
@@ -77,8 +79,9 @@ export function InitiativesContent({
   members: MemberSummary[];
   currentRole: MembershipRole;
 }) {
-  const formatDate = useWorkspaceDate();
+  const formatDay = useWorkspaceDay();
   const t = useTranslations('initiatives');
+  const tCommon = useTranslations('common');
   const router = useRouter();
   const canWrite = WRITE_ROLES.includes(currentRole);
   const canExport = EXPORT_ROLES.includes(currentRole);
@@ -128,7 +131,7 @@ export function InitiativesContent({
     {
       key: 'targetDate',
       header: t('targetDateHeader'),
-      render: (i) => (i.targetDate ? formatDate(i.targetDate) : '—'),
+      render: (i) => (i.targetDate ? formatDay(i.targetDate) : '—'),
     },
   ];
 
@@ -170,6 +173,8 @@ export function InitiativesContent({
         onRowClick={(i) => router.push(`/initiatives/${i.id}`)}
         emptyTitle={t('emptyTitle')}
         emptyDescription={t('emptyDescription')}
+        pageSize={50}
+        showMoreLabel={(remaining) => tCommon('showMore', { remaining })}
       />
 
       {canWrite && formOpen && (
@@ -190,7 +195,7 @@ export function InitiativesContent({
 interface CreateFormValues {
   partnershipId: string;
   objective: string;
-  ownerId: string;
+  ownerId: string | null;
   startDate: string;
   targetDate: string;
 }
@@ -213,11 +218,12 @@ function CreateInitiativeDialog({
   onCreated: (initiativeId: string) => void;
 }) {
   const t = useTranslations('initiatives');
+  const apiErrorMessage = useApiErrorMessage();
   const partnerById = new Map(partners.map((p) => [p.id, p]));
   const [values, setValues] = useState<CreateFormValues>({
     partnershipId: NONE,
     objective: '',
-    ownerId: NONE,
+    ownerId: null,
     startDate: '',
     targetDate: '',
   });
@@ -233,14 +239,14 @@ function CreateInitiativeDialog({
       const { initiative } = await createInitiative(tenantId, {
         partnershipId: values.partnershipId,
         objective: values.objective,
-        ownerId: values.ownerId === NONE ? undefined : values.ownerId,
+        ownerId: values.ownerId ?? undefined,
         startDate: values.startDate ? new Date(values.startDate).toISOString() : undefined,
         targetDate: values.targetDate ? new Date(values.targetDate).toISOString() : undefined,
       });
       onOpenChange(false);
       onCreated(initiative.id);
     } catch (err) {
-      setError(err instanceof ApiError ? err.body.message : t('genericError'));
+      setError(apiErrorMessage(err, t('genericError')));
     } finally {
       setSubmitting(false);
     }
@@ -255,7 +261,7 @@ function CreateInitiativeDialog({
             <DialogDescription>{t('createDialogDescription')}</DialogDescription>
           </DialogHeader>
 
-          {error && <p className="text-status-alert text-sm">{error}</p>}
+          <FormError message={error} />
 
           <FormField id="init-partnership" label={t('partnershipLabel')}>
             <Select
@@ -286,22 +292,13 @@ function CreateInitiativeDialog({
           </FormField>
 
           <FormField id="init-owner" label={t('ownerLabel')}>
-            <Select
+            <PersonSelect
+              id="init-owner"
+              members={members}
               value={values.ownerId}
-              onValueChange={(value) => setValues((v) => ({ ...v, ownerId: value }))}
-            >
-              <SelectTrigger id="init-owner">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>{t('noneOption')}</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    {m.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              onChange={(ownerId) => setValues((v) => ({ ...v, ownerId }))}
+              emptyLabel={t('noneOption')}
+            />
           </FormField>
 
           <div className="grid grid-cols-2 gap-4">

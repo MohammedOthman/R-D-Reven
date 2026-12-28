@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { setRequestLocale, getTranslations } from 'next-intl/server';
 import { ForbiddenState } from '@revn/ui';
 import { getCurrentTenant } from '@/src/lib/tenant/session';
+import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import { getCurrentUser } from '@/src/lib/auth/session';
 import { getOutcome } from '@/src/lib/outcomes/session';
 import { getPartnerships } from '@/src/lib/partnerships/session';
@@ -10,6 +11,10 @@ import { getMemberDirectory } from '@/src/lib/members/session';
 import { OutcomeWorkspace } from './OutcomeWorkspace';
 
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
+
+export function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
+  return workspaceMetadata(params, 'evidenceOutcomes.title');
+}
 
 export default async function OutcomeWorkspacePage({
   params,

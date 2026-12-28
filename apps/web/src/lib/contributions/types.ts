@@ -16,5 +16,6 @@ export interface Contribution {
   version: number;
   createdAt: string;
   createdById: string;
+  updatedById: string;
   evidence?: Evidence[];
 }
