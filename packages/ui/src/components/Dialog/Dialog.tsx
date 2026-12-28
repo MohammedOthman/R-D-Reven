@@ -4,6 +4,7 @@ import { useRef, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -13,7 +14,7 @@ export function DialogContent({
   children,
   className,
   showClose = true,
-  closeLabel = 'Close',
+  closeLabel,
   onOpenAutoFocus,
   onCloseAutoFocus,
   ...props
@@ -21,6 +22,7 @@ export function DialogContent({
   showClose?: boolean;
   closeLabel?: string;
 }) {
+  const labels = useUiLabels();
   // Radix returns focus to its own <DialogTrigger>. Most dialogs here are
   // opened from state and have none, which would leave a keyboard user at the
   // top of the page, so remember what had focus when the dialog opened.
@@ -62,7 +64,7 @@ export function DialogContent({
         {showClose && (
           <DialogPrimitive.Close
             className="text-muted-body hover:text-ink absolute end-2 top-2 flex size-11 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-[var(--ring-accent)] focus-visible:outline-none"
-            aria-label={closeLabel}
+            aria-label={closeLabel ?? labels.close}
           >
             <X className="size-4" aria-hidden="true" />
           </DialogPrimitive.Close>

@@ -23,7 +23,8 @@ export function PageHeader({ eyebrow, title, description, actions, className }: 
       <div className="flex min-w-0 flex-col gap-2 text-start">
         {eyebrow && <span className="text-muted-body text-[13px] font-medium">{eyebrow}</span>}
         <h1 className="font-display text-ink text-2xl font-bold tracking-[var(--tracking-display)] text-balance sm:text-3xl">
-          {title}
+          {/* Often a partner's or agreement's own name, which may run the other way. */}
+          <bdi>{title}</bdi>
         </h1>
         {description && (
           <p className="font-body text-muted-body max-w-2xl text-sm leading-relaxed">

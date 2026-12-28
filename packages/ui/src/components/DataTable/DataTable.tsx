@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 import { Button } from '../Button';
 import { TableSkeleton } from '../LoadingState';
 import { EmptyState } from '../EmptyState';
@@ -42,13 +43,18 @@ const alignClass: Record<NonNullable<DataTableColumn<unknown>['align']>, string>
   center: 'text-center',
 };
 
+function cellContent<T>(column: DataTableColumn<T>, row: T): ReactNode {
+  if (column.render) return column.render(row);
+  return <bdi>{String((row as Record<string, unknown>)[column.key] ?? '—')}</bdi>;
+}
+
 export function DataTable<T>({
   columns,
   data,
   getRowId,
   isLoading,
   errorMessage,
-  emptyTitle = 'No records yet',
+  emptyTitle,
   emptyDescription,
   emptyAction,
   onRowClick,
@@ -57,8 +63,9 @@ export function DataTable<T>({
   onSortChange,
   className,
   pageSize,
-  showMoreLabel = (remaining) => `Show more (${remaining} left)`,
+  showMoreLabel,
 }: DataTableProps<T>) {
+  const labels = useUiLabels();
   const [visible, setVisible] = useState(pageSize ?? Infinity);
   const remaining = Math.max(0, data.length - visible);
 
@@ -131,7 +138,7 @@ export function DataTable<T>({
             <tr>
               <td colSpan={columns.length}>
                 <EmptyState
-                  title={emptyTitle}
+                  title={emptyTitle ?? labels.noRecords}
                   description={emptyDescription}
                   action={emptyAction}
                   className="border-0"
@@ -171,14 +178,10 @@ export function DataTable<T>({
                         onClick={() => onRowClick(row)}
                         className="text-accent-deep min-h-11 w-full rounded-sm text-start font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-[var(--ring-accent)] focus-visible:outline-none"
                       >
-                        {column.render
-                          ? column.render(row)
-                          : String((row as Record<string, unknown>)[column.key] ?? '—')}
+                        {cellContent(column, row)}
                       </button>
-                    ) : column.render ? (
-                      column.render(row)
                     ) : (
-                      String((row as Record<string, unknown>)[column.key] ?? '—')
+                      cellContent(column, row)
                     )}
                   </td>
                 ))}
@@ -194,7 +197,7 @@ export function DataTable<T>({
             size="sm"
             onClick={() => setVisible((shown) => shown + (pageSize ?? remaining))}
           >
-            {showMoreLabel(remaining)}
+            {(showMoreLabel ?? labels.showMore)(remaining)}
           </Button>
         </div>
       )}

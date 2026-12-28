@@ -1,6 +1,9 @@
+'use client';
+
 import type { ElementType, ReactNode } from 'react';
 import { PanelLeft } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 
 export interface SidebarNavItem {
   id: string;
@@ -49,13 +52,15 @@ export function Sidebar({
   comingLaterLabel,
   collapsed = false,
   onToggleCollapsed,
-  toggleCollapsedLabel = 'Toggle sidebar',
+  toggleCollapsedLabel,
   logoSlot,
   footerSlot,
   linkComponent: LinkComponent = 'a',
   className,
-  navigationLabel = 'Primary navigation',
+  navigationLabel,
 }: SidebarProps) {
+  const labels = useUiLabels();
+  const toggleLabel = toggleCollapsedLabel ?? labels.toggleSidebar;
   return (
     <aside
       data-slot="sidebar"
@@ -66,7 +71,7 @@ export function Sidebar({
       style={{
         width: collapsed ? 'var(--shell-sidebar-collapsed-width)' : 'var(--shell-sidebar-width)',
       }}
-      aria-label={navigationLabel}
+      aria-label={navigationLabel ?? labels.primaryNavigation}
     >
       <div
         className={cn(
@@ -79,9 +84,9 @@ export function Sidebar({
           <button
             type="button"
             onClick={onToggleCollapsed}
-            aria-label={toggleCollapsedLabel}
+            aria-label={toggleLabel}
             aria-pressed={collapsed}
-            title={collapsed ? toggleCollapsedLabel : undefined}
+            title={collapsed ? toggleLabel : undefined}
             className="flex size-11 shrink-0 items-center justify-center rounded-md text-white/70 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-[var(--ring-accent)] focus-visible:outline-none"
           >
             <PanelLeft className="size-[18px]" aria-hidden="true" />

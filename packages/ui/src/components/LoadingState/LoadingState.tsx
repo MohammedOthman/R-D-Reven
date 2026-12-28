@@ -1,6 +1,9 @@
+'use client';
+
 import type { HTMLAttributes } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { useUiLabels } from '../UiLabels';
 
 export function Skeleton({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
@@ -18,7 +21,8 @@ export interface LoadingStateProps {
 }
 
 /** Full-region loading spinner. Prefer <Skeleton> for content that has a known shape. */
-export function LoadingState({ label = 'Loading…', className }: LoadingStateProps) {
+export function LoadingState({ label, className }: LoadingStateProps) {
+  const labels = useUiLabels();
   return (
     <div
       role="status"
@@ -29,15 +33,24 @@ export function LoadingState({ label = 'Loading…', className }: LoadingStatePr
       )}
     >
       <Loader2 className="text-accent size-6 animate-spin" aria-hidden="true" />
-      <span className="font-body text-sm">{label}</span>
+      <span className="font-body text-sm">{label ?? labels.loading}</span>
     </div>
   );
 }
 
 /** Skeleton rows shaped like a data table, for list screens' loading state. */
-export function TableSkeleton({ rows = 5, columns = 4 }: { rows?: number; columns?: number }) {
+export function TableSkeleton({
+  rows = 5,
+  columns = 4,
+  label,
+}: {
+  rows?: number;
+  columns?: number;
+  label?: string;
+}) {
+  const labels = useUiLabels();
   return (
-    <div className="flex flex-col gap-3" role="status" aria-label="Loading table data">
+    <div className="flex flex-col gap-3" role="status" aria-label={label ?? labels.loadingTable}>
       {Array.from({ length: rows }).map((_, rowIndex) => (
         <div key={rowIndex} className="flex gap-4">
           {Array.from({ length: columns }).map((_, colIndex) => (

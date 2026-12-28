@@ -95,6 +95,25 @@
     "navigation": "Navigation",
     "navigationDescription": "Open a workspace page or manage your account.",
     "skipToContent": "Skip to content",
+    "clearSearch": "Clear search",
+    "dismissToast": "Dismiss",
+    "errorTitle": "Something went wrong",
+    "errorDescription": "That didn't load. Try again, and ask your administrator if it keeps happening.",
+    "forbiddenTitle": "You don't have access to this",
+    "forbiddenDescription": "Ask an owner or admin of this organization if you need it.",
+    "loading": "Loading…",
+    "loadingTable": "Loading the table…",
+    "noRecords": "Nothing here yet",
+    "notification": "Notification",
+    "notifications": "Notifications ({hotkey})",
+    "optional": "(optional)",
+    "notFoundTitle": "This page could not be found",
+    "notFoundDescription": "The address may be mistyped, or the page may have moved.",
+    "notFoundWorkspace": "Open your workspace",
+    "notFoundHome": "Go to the homepage",
+    "recordNotFoundTitle": "We couldn't find that",
+    "recordNotFoundDescription": "The link may be out of date, or this may not be shared with you. Ask whoever sent it.",
+    "backToCommandCenter": "Back to Command Center",
     "close": "Close",
     "showPassword": "Show password",
     "hidePassword": "Hide password",
@@ -121,8 +140,7 @@
       "noAccount": "Don't have an account?",
       "signUpLink": "Create an account",
       "genericError": "Invalid email or password.",
-      "emailError": "Enter a valid email address.",
-      "passwordError": "Enter your password."
+      "requestFailed": "We couldn't sign you in. Try again in a moment."
     },
     "signUp": {
       "eyebrow": "Reven",
@@ -136,7 +154,8 @@
       "submitting": "Creating account…",
       "hasAccount": "Already have an account?",
       "signInLink": "Sign in",
-      "genericError": "Something went wrong. Please try again."
+      "genericError": "We couldn't create your account. Try again in a moment.",
+      "emailTaken": "An account with this email already exists."
     },
     "forgotPassword": {
       "eyebrow": "Reven",
@@ -147,7 +166,8 @@
       "submitting": "Sending…",
       "backToSignIn": "Back to sign in",
       "successTitle": "Check your email",
-      "successDescription": "If an account exists for that address, a reset link is on its way."
+      "successDescription": "If an account exists for that address, a reset link is on its way.",
+      "requestFailed": "We couldn't send the link. Try again in a moment."
     },
     "resetPassword": {
       "eyebrow": "Reven",
@@ -163,12 +183,13 @@
       "invalidTokenTitle": "This link is invalid",
       "invalidTokenDescription": "It may have expired or already been used. Request a new one.",
       "requestNewLink": "Request a new link",
-      "genericError": "This reset link is invalid or has expired."
+      "genericError": "This reset link is invalid or has expired.",
+      "requestFailed": "We couldn't save your new password. Try again in a moment."
     },
     "acceptInvite": {
       "eyebrow": "Reven",
       "title": "You've been invited",
-      "description": "Join {tenant} as {role}. Set your name and password to get started.",
+      "description": "Join <name>{tenant}</name> as {role}. Set your name and password to get started.",
       "emailLabel": "Email",
       "nameLabel": "Full name",
       "passwordLabel": "Password",
@@ -178,7 +199,9 @@
       "invalidTitle": "This invitation is invalid",
       "invalidDescription": "It may have expired, already been used, or been revoked. Ask whoever invited you to send a new one.",
       "goToSignIn": "Go to sign in",
-      "genericError": "This invitation is invalid or has expired."
+      "genericError": "This invitation is invalid or has expired.",
+      "requestFailed": "We couldn't add you to the organization. Try again in a moment.",
+      "accountExists": "An account with this email already exists. Sign in instead."
     },
     "layout": {
       "category": "Partnership management",
@@ -190,17 +213,32 @@
       "outcomes": "Verify the result",
       "footer": "Your team’s private partnership workspace.",
       "skipToContent": "Skip to sign in"
+    },
+    "fieldErrors": {
+      "name": "Enter your full name, up to 200 characters.",
+      "organization": "Enter a name for your organization, up to 200 characters.",
+      "email": "Enter a valid email address.",
+      "password": "Enter your password.",
+      "newPassword": "Use between 12 and 128 characters."
+    },
+    "signedIn": {
+      "title": "You're already signed in",
+      "reset": "You are signed in as <account>{email}</account>. To set a new password with this link, sign out first.",
+      "invite": "You are signed in as <account>{email}</account>. To accept this invitation with another account, sign out first.",
+      "signOut": "Sign out and continue",
+      "stay": "Go to your workspace",
+      "signOutError": "We couldn't sign you out. Try again."
     }
   },
   "onboarding": {
     "createOrganization": {
       "eyebrow": "Reven",
       "title": "Create your organization",
-      "description": "This is the workspace your team will operate in.",
+      "description": "This is where your team will work.",
       "nameLabel": "Organization name",
       "submit": "Create organization",
       "submitting": "Creating…",
-      "genericError": "Something went wrong. Please try again."
+      "genericError": "We couldn't create your organization. Try again in a moment."
     }
   },
   "partnerships": {

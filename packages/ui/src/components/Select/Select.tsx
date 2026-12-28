@@ -81,7 +81,9 @@ export const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
           <Check className="text-accent size-4" aria-hidden="true" />
         </SelectPrimitive.ItemIndicator>
       </span>
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      <SelectPrimitive.ItemText>
+        <bdi>{children}</bdi>
+      </SelectPrimitive.ItemText>
     </SelectPrimitive.Item>
   ),
 );
