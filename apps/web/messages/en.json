@@ -610,7 +610,8 @@
       "title": "Approve version {number, number}?",
       "description": "Once approved, this version can no longer be edited. To change anything later, add a new version.",
       "closesEarlier": "Version {number, number} has no end date. It will end on {date}, the day before this version starts.",
-      "confirm": "Approve version"
+      "confirm": "Approve version",
+      "leavesGap": "No version will be in force after {date} unless you add another."
     },
     "transitionConfirm": {
       "reasonLabel": "Reason (optional)",
@@ -843,7 +844,10 @@
     "approvalNoteLabel": "Note",
     "approvedByLabel": "Approved by",
     "rejectedByLabel": "Rejected by",
-    "ownDecisionNote": "You wrote or edited this decision, so someone else has to approve it."
+    "ownDecisionNote": "You wrote or edited this decision, so someone else has to approve it. You can withdraw it.",
+    "withdrawButton": "Withdraw",
+    "withdrawDialogTitle": "Withdraw this decision?",
+    "withdrawDialogDescription": "It will be recorded as rejected, and that is final. To go ahead later, record a new decision."
   },
   "evidenceOutcomes": {
     "eyebrow": "Reven — Evidence & Outcomes",

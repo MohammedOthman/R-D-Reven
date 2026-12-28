@@ -143,6 +143,43 @@ describe.skipIf(!hasTestDatabase)(
       }
     });
 
+    it('refuses evidence that ties an outcome to a contribution made for something else', async () => {
+      const outcome = await draft();
+      const elsewhere = await contributions.create(
+        ws.tenantId,
+        { partnershipId: ws.partnership.id, type: 't', narrative: 'n', observedAt },
+        ws.owner.id,
+      );
+      const both = { outcomeId: outcome.id, contributionId: elsewhere.id };
+      await expect(
+        evidence.create(ws.tenantId, { ...both, source: 's', observedAt }, ws.manager.id),
+      ).rejects.toMatchObject(refusal('evidence.contributionElsewhere'));
+
+      // Rows written before that was refused still bar the author and lock the text.
+      await prisma.evidence.create({
+        data: {
+          ...both,
+          tenantId: ws.tenantId,
+          source: 's',
+          observedAt: new Date(observedAt),
+          createdById: ws.manager.id,
+          updatedById: ws.manager.id,
+        },
+      });
+      await submit(outcome.id);
+      await expect(
+        contributions.update(
+          ws.tenantId,
+          elsewhere.id,
+          { version: 1, narrative: 'rewritten' },
+          ws.owner.id,
+        ),
+      ).rejects.toMatchObject(refusal('evidence.outcomeLocked'));
+      await expect(patch(outcome.id, { status: 'VERIFIED' }, ws.owner.id)).rejects.toMatchObject({
+        status: 403,
+      });
+    });
+
     it('bars whoever submitted an outcome from verifying it', async () => {
       const outcome = await draft();
       await prove(outcome.id);

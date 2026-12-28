@@ -152,8 +152,8 @@ export class AuthController {
   @Post('request-password-reset')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Email a password-reset link, if the address is registered.' })
-  async requestPasswordReset(@Body() dto: RequestPasswordResetDto) {
-    if (!this.limits.mayRequestReset(dto.email)) return;
+  async requestPasswordReset(@Body() dto: RequestPasswordResetDto, @Req() request: FastifyRequest) {
+    if (!this.limits.mayRequestReset(dto.email, addressOf(request))) return;
     const webOrigin = this.configService.get('WEB_ORIGIN', { infer: true });
     await this.authService.requestPasswordReset(dto.email, `${webOrigin}/reset-password`);
   }

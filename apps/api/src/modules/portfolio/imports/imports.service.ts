@@ -117,6 +117,7 @@ function evaluateRows(
   rows: { id: string; rowNumber: number; rawData: unknown }[],
   mapping: ImportFieldMapping,
   existingPartners: { id: string; legalName: string; domains: string[] }[],
+  memberEmails: Set<string>,
 ): {
   evaluated: EvaluatedRow[];
   counts: Record<ImportRowDisposition, number>;
@@ -155,17 +156,28 @@ function evaluateRows(
       const key = partnerNameKey(legalName);
       const existingMatch = existingByExactName.get(legalName) ?? existingByName.get(key);
       const duplicateRowNumber = seenInBatch.get(key);
+      // The row still goes in, without them, so the preview has to say so.
+      const people = (['ownerEmail', 'sponsorEmail'] as const)
+        .map(get)
+        .filter((email) => email && !memberEmails.has(email.toLowerCase()))
+        .join(', ');
 
       if (existingMatch) {
         result = {
           id: row.id,
           disposition: 'UPDATE',
           matchedPartnerId: existingMatch.id,
-          why: withReason(
-            'portfolio.importNameMatch',
-            `Same legal name as an existing partner ("${existingMatch.legalName}").`,
-            { name: existingMatch.legalName },
-          ),
+          why: people
+            ? withReason(
+                'portfolio.importNameMatchPeopleUnknown',
+                `Same legal name as an existing partner ("${existingMatch.legalName}"). Not an active member here, so left out: ${people}.`,
+                { name: existingMatch.legalName, people },
+              )
+            : withReason(
+                'portfolio.importNameMatch',
+                `Same legal name as an existing partner ("${existingMatch.legalName}").`,
+                { name: existingMatch.legalName },
+              ),
         };
       } else if (duplicateRowNumber !== undefined) {
         result = {
@@ -195,7 +207,17 @@ function evaluateRows(
                 { name: domainMatch.legalName },
               ),
             }
-          : { id: row.id, disposition: 'CREATE' };
+          : {
+              id: row.id,
+              disposition: 'CREATE',
+              why: people
+                ? withReason(
+                    'portfolio.importPeopleUnknown',
+                    `Not an active member here, so left out: ${people}.`,
+                    { people },
+                  )
+                : undefined,
+            };
       }
     }
 
@@ -398,7 +420,13 @@ export class ImportsService {
       select: { id: true, legalName: true, domains: true },
     });
 
-    const { evaluated, counts } = evaluateRows(rows, mapping, existingPartners);
+    const members = await prisma.membership.findMany({
+      where: { tenantId, status: 'ACTIVE' },
+      include: { user: { select: { email: true } } },
+    });
+    const memberEmails = new Set(members.map((m) => m.user.email.toLowerCase()));
+
+    const { evaluated, counts } = evaluateRows(rows, mapping, existingPartners, memberEmails);
 
     try {
       await prisma.$transaction(async (tx) => {

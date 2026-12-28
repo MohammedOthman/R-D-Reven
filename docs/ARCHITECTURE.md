@@ -125,7 +125,7 @@ one.
   `JWT_ACCESS_SECRET`), **refresh is an opaque random token** (30 days,
   SHA-256-hashed before it touches the database — `RefreshToken` in
   `packages/db/prisma/schema.prisma`), **rotated on every use** (the presented
-  refresh token is revoked whether or not rotation succeeds). Every token carries the `sessionId` of the sign-in it came from, and rotation keeps it. Tabs share one cookie and can present the same token at once, so for 10 seconds after a rotation the old token still yields a session, provided the session still has a live token. Presented later than that it is treated as stolen: the whole session ends and the log gets a warning without the token. Refresh, sign-out and password reset lock the user row, and sign-out ends the whole session. Both live in
+  refresh token is revoked whether or not rotation succeeds). Every token carries the `sessionId` of the sign-in it came from, and rotation keeps it. Tabs share one cookie and can present the same token at once, so for a minute after a rotation the old token still yields a session, provided the session still has a live token. Presented later than that it is treated as stolen: the whole session ends and the log gets a warning without the token. Refresh, sign-out and password reset lock the user row, and sign-out ends the whole session. Both live in
   `httpOnly`, `SameSite=Lax` cookies (`auth.cookies.ts`) — never in
   `localStorage`, never returned in a JSON body.
 - **`JwtAuthGuard` is registered as `APP_GUARD`** in `identity-tenant.module.ts`
@@ -147,9 +147,7 @@ one.
   email is set up. Resetting a password revokes every session of that user.
 - **Attempt limits** (`auth/auth-limits.service.ts`,
   `src/common/attempt-limiter.ts`) are held in memory and forgotten on restart.
-  Sign-in: 10 failures per email and address, 50 per email, 300 per address,
-  each in 15 minutes. Reset emails: 5 per email per hour, silently ignored
-  after that. Sign-up and accept-invite: 100 per address per hour. The address
+  Sign-in: 10 failures per email and address, 50 per email, 1,000 per address, each in 15 minutes. Reset emails: 5 per email and 100 per address per hour, silently ignored after that and counted in a store of their own, so made-up addresses cannot push out the sign-in counts. Sign-up and accept-invite: 100 per address per hour. The address
   is the right-most public one in `X-Forwarded-For`. A second container would
   need a shared store.
 - **Sign-in takes the same time for unknown accounts**: it checks a dummy hash

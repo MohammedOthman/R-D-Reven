@@ -126,12 +126,12 @@ export class AuthService {
    *
    * Tabs share one cookie, so several can present the same token in the same
    * instant. The first rotates it. The others get a sibling of the token it
-   * became, only for a few seconds and only while the session still has a live
+   * became, only for a minute and only while the session still has a live
    * token, so signing out or resetting the password is final.
    *
-   * After those few seconds nobody honest still holds the old token. Someone
-   * who does has a copy, and there is no telling which of the two is the
-   * owner, so the whole session ends for both.
+   * After that minute an old token is most likely a copy, and there is no
+   * telling which of the two holders is the owner, so the session ends for
+   * both. An owner who loses that way only has to sign in again.
    */
   async refresh(rawRefreshToken: string): Promise<{ user: User; tokens: IssuedTokens }> {
     const tokenHash = hashToken(rawRefreshToken);

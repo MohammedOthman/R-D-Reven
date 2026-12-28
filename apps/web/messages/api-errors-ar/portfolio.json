@@ -34,5 +34,7 @@
   "portfolio.importNameInFile": "للصف {row} في هذا الملف الاسم القانوني نفسه.",
   "portfolio.importDomainMatch": "يشترك في نطاق إلكتروني مع شريك موجود «{name}».",
   "portfolio.importNameTaken": "أُضيف شريك بالاسم «{name}» بعد المعاينة.",
-  "portfolio.importRowFailed": "تعذّر حفظ هذا الصف. نزّل الصفوف المرفوضة ثم استوردها مجددًا."
+  "portfolio.importRowFailed": "تعذّر حفظ هذا الصف. نزّل الصفوف المرفوضة ثم استوردها مجددًا.",
+  "portfolio.importPeopleUnknown": "ليس عضوًا نشطًا في هذه المؤسسة، لذلك سيُستورد الصف من دونه: {people}.",
+  "portfolio.importNameMatchPeopleUnknown": "يطابق الاسم القانوني لشريك موجود «{name}». ليس عضوًا نشطًا هنا، لذلك لن يُضاف: {people}."
 }

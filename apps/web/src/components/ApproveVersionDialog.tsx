@@ -35,7 +35,8 @@ export function ApproveVersionDialog({
           {t('closesEarlier', {
             number: closing.versionNumber,
             date: formatDay(closing.lastDay),
-          })}
+          })}{' '}
+          {version.effectiveTo && t('leavesGap', { date: formatDay(version.effectiveTo) })}
         </p>
       )}
     </ConfirmDialog>

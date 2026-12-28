@@ -213,7 +213,7 @@ describe.skipIf(!hasTestDatabase)('Accounts, members and sessions', { timeout: 3
     const age = (userId: string) =>
       prisma.refreshToken.updateMany({
         where: { userId, revokedAt: { not: null } },
-        data: { revokedAt: new Date(Date.now() - 60_000) },
+        data: { revokedAt: new Date(Date.now() - 5 * 60_000) },
       });
 
     it('keeps one session id through renewals', async () => {
@@ -242,6 +242,19 @@ describe.skipIf(!hasTestDatabase)('Accounts, members and sessions', { timeout: 3
       warn.mockRestore();
       expect((await browser.send('POST', '/auth/refresh')).statusCode).toBe(401);
       expect((await otherDevice.send('POST', '/auth/refresh')).statusCode).toBe(200);
+    });
+
+    it('keeps a tab signed in when another tab’s renewal is slow to answer', async () => {
+      const { browser, userId } = await signUp();
+      const otherTab = new Browser(app);
+      otherTab.cookies = { refresh_token: browser.cookies.refresh_token! };
+      await browser.send('POST', '/auth/refresh');
+      await prisma.refreshToken.updateMany({
+        where: { userId, revokedAt: { not: null } },
+        data: { revokedAt: new Date(Date.now() - 30_000) },
+      });
+      expect((await otherTab.send('POST', '/auth/refresh')).statusCode).toBe(200);
+      expect((await browser.send('POST', '/auth/refresh')).statusCode).toBe(200);
     });
 
     it('signs out the whole session even when a long-replaced token is presented', async () => {

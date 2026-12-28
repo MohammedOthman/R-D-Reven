@@ -610,7 +610,8 @@
       "title": "اعتماد الإصدار {number, number}؟",
       "description": "بعد الاعتماد لا يمكن تعديل هذا الإصدار. لتغيير أي شيء لاحقًا، أضف إصدارًا جديدًا.",
       "closesEarlier": "الإصدار {number, number} بلا تاريخ انتهاء. سينتهي في {date}، أي في اليوم السابق لبدء هذا الإصدار.",
-      "confirm": "اعتماد الإصدار"
+      "confirm": "اعتماد الإصدار",
+      "leavesGap": "لن يسري أي إصدار بعد {date} ما لم تُضف إصدارًا آخر."
     },
     "transitionConfirm": {
       "reasonLabel": "السبب (اختياري)",
@@ -843,7 +844,10 @@
     "approvalNoteLabel": "ملاحظة",
     "approvedByLabel": "اعتمده",
     "rejectedByLabel": "رفضه",
-    "ownDecisionNote": "شاركت في كتابة هذا القرار، لذا يجب أن يعتمده شخص آخر."
+    "ownDecisionNote": "شاركت في كتابة هذا القرار، لذا يجب أن يعتمده شخص آخر. ويمكنك سحبه.",
+    "withdrawButton": "سحب القرار",
+    "withdrawDialogTitle": "سحب هذا القرار؟",
+    "withdrawDialogDescription": "سيُسجَّل القرار مرفوضًا، وهذا نهائي. للمضي قدمًا لاحقًا، سجِّل قرارًا جديدًا."
   },
   "evidenceOutcomes": {
     "eyebrow": "Reven — الأدلة والنتائج",

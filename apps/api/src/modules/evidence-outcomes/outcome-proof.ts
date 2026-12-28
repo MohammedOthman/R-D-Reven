@@ -63,7 +63,7 @@ export async function peopleBehindOutcome(
       select: { createdById: true, updatedById: true },
     }),
     prisma.contribution.findMany({
-      where: { tenantId, outcomeId },
+      where: { tenantId, OR: [{ outcomeId }, { evidence: { some: { outcomeId } } }] },
       select: { actorId: true, createdById: true, updatedById: true },
     }),
   ]);

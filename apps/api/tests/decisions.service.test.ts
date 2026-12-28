@@ -22,7 +22,10 @@ class FakePrismaClientKnownRequestError extends Error {
 
 const txClient = {
   $queryRaw: async () => [{ stage: 'IN_PROGRESS' }],
-  decision: { create: (...args: unknown[]) => decisionCreate(...args) },
+  decision: {
+    create: (...args: unknown[]) => decisionCreate(...args),
+    update: (...args: unknown[]) => decisionUpdate(...args),
+  },
 };
 
 vi.mock('@revn/db', () => ({

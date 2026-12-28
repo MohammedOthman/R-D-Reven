@@ -120,6 +120,22 @@ describe.skipIf(!hasTestDatabase)('CSV import against Postgres', () => {
     }
   }, 20_000);
 
+  it('says when a named owner or sponsor is not an active member', async () => {
+    const batch = await staged(
+      `Company,Owner\nNewco,gone@example.test\n${ws.partner.legalName},gone@example.test\nOther,\n`,
+      { legalName: 'Company', ownerEmail: 'Owner' },
+    );
+    expect(batch.rows.map((r) => [r.disposition, r.reasonCode, r.reasonParams])).toEqual([
+      ['CREATE', 'portfolio.importPeopleUnknown', { people: 'gone@example.test' }],
+      [
+        'UPDATE',
+        'portfolio.importNameMatchPeopleUnknown',
+        { name: ws.partner.legalName, people: 'gone@example.test' },
+      ],
+      ['CREATE', null, null],
+    ]);
+  });
+
   it('clears an old reject reason when a new mapping makes the row valid', async () => {
     const first = await staged('A,B\n,Fresh\n', { legalName: 'A' });
     expect(first.rows[0]?.rejectReason).toBeTruthy();

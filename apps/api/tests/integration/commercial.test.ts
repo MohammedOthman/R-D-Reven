@@ -65,6 +65,29 @@ describe.skipIf(!hasTestDatabase)('Agreements and commercial rules against Postg
     });
   });
 
+  it('bars the author even when the list of editors was never filled in', async () => {
+    const agreement = await agreementInReview();
+    const version = await agreements.createVersion(
+      ws.tenantId,
+      agreement.id,
+      { effectiveFrom: '2027-01-01' },
+      ws.owner.id,
+    );
+    await prisma.agreementVersion.update({
+      where: { id: version.id },
+      data: { contentEditorIds: [] },
+    });
+    await expect(
+      agreements.updateVersion(
+        ws.tenantId,
+        agreement.id,
+        version.id,
+        { version: 1, approvalStatus: 'APPROVED' },
+        ws.owner.id,
+      ),
+    ).rejects.toMatchObject({ response: { reason: 'commercial.ownDraft' } });
+  });
+
   it('approves only one of two overlapping versions submitted at once', async () => {
     for (let round = 0; round < 5; round++) {
       const agreement = await agreementInReview();

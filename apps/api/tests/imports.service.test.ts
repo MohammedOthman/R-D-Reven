@@ -25,7 +25,7 @@ const partnerFindMany = vi.fn();
 const partnerCreate = vi.fn();
 const partnerUpdate = vi.fn();
 const partnershipCreate = vi.fn();
-const membershipFindMany = vi.fn();
+const membershipFindMany = vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []);
 const transactionMock = vi.fn(async (arg: unknown) => {
   if (typeof arg === 'function') {
     return (arg as (tx: typeof txClient) => Promise<unknown>)(txClient);
@@ -180,6 +180,7 @@ describe('ImportsService.upload', () => {
 
 describe('ImportsService.setMapping', () => {
   beforeEach(() => {
+    membershipFindMany.mockReset().mockResolvedValue([]);
     importBatchFindFirst.mockReset();
     importRowFindMany.mockReset();
     partnerFindMany.mockReset();

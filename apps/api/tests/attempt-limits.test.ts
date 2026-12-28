@@ -58,7 +58,7 @@ describe('AuthLimits.signIn', () => {
   it('does not count successes, so a shared address stays open', async () => {
     const limits = new AuthLimits();
     for (let i = 0; i < 400; i++) await limits.signIn(`${i % 60}@b.co`, '203.0.113.1', right);
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 1000; i++) {
       await limits.signIn(`${i}@c.co`, '203.0.113.1', wrong).catch(() => undefined);
     }
     await expect(limits.signIn('new@b.co', '203.0.113.1', right)).rejects.toMatchObject({
@@ -103,5 +103,22 @@ describe('clientAddress', () => {
     expect(clientAddress('10.0.0.1', '192.168.1.5')).toBe('192.168.1.5');
     expect(clientAddress(['10.0.0.1', '203.0.113.9'], undefined)).toBe('203.0.113.9');
     expect(clientAddress('', undefined)).toBe('0.0.0.0');
+  });
+});
+
+describe('AuthLimits.mayRequestReset', () => {
+  it('cannot be used to flush out what other limits remember', async () => {
+    const limits = new AuthLimits();
+    const wrong = () => Promise.reject(new UnauthorizedException());
+    for (let i = 0; i < 10; i++) {
+      await limits.signIn('a@b.co', '203.0.113.1', wrong).catch(() => undefined);
+    }
+    const sent = Array.from({ length: 60_000 }, (_, i) =>
+      limits.mayRequestReset(`${i}@made-up.co`, '203.0.113.1'),
+    ).filter(Boolean);
+    expect(sent).toHaveLength(100);
+    await expect(limits.signIn('a@b.co', '203.0.113.1', wrong)).rejects.toMatchObject({
+      status: 429,
+    });
   });
 });

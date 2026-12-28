@@ -102,6 +102,36 @@ describe.skipIf(!hasTestDatabase)('Execution and evidence against Postgres', () 
     ).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
+  it('closes a review with its decisions, and lets an author withdraw one that is pending', async () => {
+    const review = await newReview();
+    const recorded = await decisions.createForReview(
+      ws.tenantId,
+      review.id,
+      { rationale: 'Meet monthly', effectiveDate: '2027-01-01' },
+      ws.manager.id,
+    );
+    const pending = await decisions.createForReview(
+      ws.tenantId,
+      review.id,
+      { rationale: 'Invest 10k', effectiveDate: '2027-01-01', requiresApproval: true },
+      ws.owner.id,
+    );
+    const rule = (status: 'APPROVED' | 'REJECTED') =>
+      decisions.update(ws.tenantId, pending.id, { version: 1, status }, ws.owner.id);
+    await expect(rule('APPROVED')).rejects.toMatchObject({ status: 403 });
+    expect((await rule('REJECTED')).status).toBe('REJECTED');
+
+    await prisma.review.update({ where: { id: review.id }, data: { stage: 'COMPLETED' } });
+    await expect(
+      decisions.update(
+        ws.tenantId,
+        recorded.id,
+        { version: 1, rationale: 'Meet yearly' },
+        ws.manager.id,
+      ),
+    ).rejects.toMatchObject({ response: { reason: 'execution.reviewClosed' } });
+  });
+
   it('audits an edit made while a decision awaits approval', async () => {
     const decision = await pendingDecision();
     await decisions.update(

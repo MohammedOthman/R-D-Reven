@@ -447,11 +447,21 @@ describe('review page', () => {
   it.each([
     ['created it', { createdById: 'olga', contentEditorIds: [] }],
     ['edited it', { contentEditorIds: ['mona', 'olga'] }],
-  ])('offers no approval to someone who %s, and says why', (_, fields) => {
+  ])('lets someone who %s withdraw it but not approve it, and says why', async (_, fields) => {
     show(ui({ decisions: [decision(fields)] }));
     expect(button('Approve')).toBeNull();
     expect(button('Reject')).toBeNull();
     expect(screen.getByText(/someone else has to approve it/)).toBeInTheDocument();
+    click('Withdraw');
+    expect(dialog().getByText(/recorded as rejected/)).toBeInTheDocument();
+    fireEvent.click(dialog().getByRole('button', { name: 'Withdraw' }));
+    await waitFor(() =>
+      expect(api.updateDecision).toHaveBeenCalledWith(
+        't',
+        'd1',
+        expect.objectContaining({ status: 'REJECTED' }),
+      ),
+    );
   });
 
   it('shows who settled a decision and their note', () => {

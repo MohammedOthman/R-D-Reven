@@ -167,7 +167,8 @@ describe('approving a version', () => {
         { field: 'region', operator: 'eq', value: 'KSA' },
       ],
     };
-    const ruleVersions = [openEnded, draft].map((version) => ({
+    const temporary = { ...draft, effectiveTo: '2027-08-31T00:00:00.000Z' };
+    const ruleVersions = [openEnded, temporary].map((version) => ({
       ...version,
       definition,
       precedence: 1200,
@@ -199,6 +200,10 @@ describe('approving a version', () => {
     expect(screen.getAllByText(/Priority: 1,200/)).toHaveLength(2);
     fireEvent.click(approveButton()!);
     expect(screen.getByRole('dialog')).toHaveTextContent('It will end on May 31, 2027');
+    // The new version has an end date, so the rule would then have none in force.
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      /No version will be in force after Aug 31, 2027/,
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Approve version' }));
     await waitFor(() => expect(updateCommercialRuleVersion).toHaveBeenCalledOnce());
   });

@@ -31,5 +31,6 @@
   "evidence.verifierNotEligible": "يجب أن يكون المدقِّق مالكًا أو مسؤولًا أو مراجعًا نشطًا في هذه المؤسسة.",
   "evidence.verifierRequired": "اختر مدقِّقًا لهذه النتيجة.",
   "evidence.verifyForbidden": "لا يتحقق من النتيجة إلا المالك أو المسؤول أو المراجع.",
-  "evidence.verifyNeedsEvidence": "لا يمكن التحقق من نتيجة ليس لها دليل واحد على الأقل."
+  "evidence.verifyNeedsEvidence": "لا يمكن التحقق من نتيجة ليس لها دليل واحد على الأقل.",
+  "evidence.contributionElsewhere": "هذه المساهمة لا تخص هذه النتيجة. أضف مساهمة إلى النتيجة أولًا."
 }

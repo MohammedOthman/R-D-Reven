@@ -129,9 +129,18 @@ export function ReviewWorkspace({
 
   const busy = submitting || refreshing;
   const editingAction = review.actions?.find((a) => a.id === editingActionId);
-  const mayRule = (d: Decision) =>
-    canApprove && d.status === 'PENDING_APPROVAL' && !wroteDecision(d, currentUserId);
-  const decisionToRule = review.decisions?.find((d) => d.id === ruling?.id && mayRule(d));
+  // An author may turn down their own decision, which only withdraws it, but not approve it.
+  const mayReject = (d: Decision) => canApprove && d.status === 'PENDING_APPROVAL';
+  const mayApprove = (d: Decision) => mayReject(d) && !wroteDecision(d, currentUserId);
+  const decisionToRule = review.decisions?.find(
+    (d) => d.id === ruling?.id && (ruling.status === 'APPROVED' ? mayApprove(d) : mayReject(d)),
+  );
+  const rulingAct =
+    ruling?.status === 'APPROVED'
+      ? 'approve'
+      : decisionToRule && wroteDecision(decisionToRule, currentUserId)
+        ? 'withdraw'
+        : 'reject';
   const memberName = (userId: string | null) => members.find((m) => m.id === userId)?.name ?? '—';
 
   const handleSimpleTransition = async (stage: ReviewStage) => {
@@ -360,25 +369,25 @@ export function ReviewWorkspace({
                     label={t(`decisionStatus.${d.status}`)}
                     tone={DECISION_TONE[d.status]}
                   />
-                  {mayRule(d) && (
-                    <>
-                      <DialogOpener
-                        busy={busy}
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setRuling({ id: d.id, status: 'APPROVED' })}
-                      >
-                        {t('approveButton')}
-                      </DialogOpener>
-                      <DialogOpener
-                        busy={busy}
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setRuling({ id: d.id, status: 'REJECTED' })}
-                      >
-                        {t('rejectButton')}
-                      </DialogOpener>
-                    </>
+                  {mayApprove(d) && (
+                    <DialogOpener
+                      busy={busy}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setRuling({ id: d.id, status: 'APPROVED' })}
+                    >
+                      {t('approveButton')}
+                    </DialogOpener>
+                  )}
+                  {mayReject(d) && (
+                    <DialogOpener
+                      busy={busy}
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setRuling({ id: d.id, status: 'REJECTED' })}
+                    >
+                      {t(wroteDecision(d, currentUserId) ? 'withdrawButton' : 'rejectButton')}
+                    </DialogOpener>
                   )}
                 </div>
               </div>
@@ -443,11 +452,9 @@ export function ReviewWorkspace({
 
       {ruling && decisionToRule && (
         <ConfirmDialog
-          title={t(ruling.status === 'APPROVED' ? 'approveDialogTitle' : 'rejectDialogTitle')}
-          description={t(
-            ruling.status === 'APPROVED' ? 'approveDialogDescription' : 'rejectDialogDescription',
-          )}
-          confirmLabel={t(ruling.status === 'APPROVED' ? 'approveButton' : 'rejectButton')}
+          title={t(`${rulingAct}DialogTitle`)}
+          description={t(`${rulingAct}DialogDescription`)}
+          confirmLabel={t(`${rulingAct}Button`)}
           destructive={ruling.status === 'REJECTED'}
           reason={{ label: t('approvalNoteOptionalLabel') }}
           onConfirm={(note) => handleRuling(decisionToRule, ruling.status, note)}

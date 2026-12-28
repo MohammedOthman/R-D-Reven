@@ -111,6 +111,21 @@ export class EvidenceService {
       );
     }
     const outcomeIds = await this.supportedOutcomes(tenantId, input);
+    // Evidence naming both speaks for one claim. A contribution made for
+    // something else would bring in proof whose author and text the outcome's
+    // own rules do not watch.
+    if (
+      input.contributionId &&
+      input.outcomeId &&
+      outcomeIds.some((id) => id !== input.outcomeId)
+    ) {
+      throw new UnprocessableEntityException(
+        withReason(
+          'evidence.contributionElsewhere',
+          'This contribution does not belong to this outcome. Add one to the outcome first.',
+        ),
+      );
+    }
 
     const evidence = await prisma.$transaction(async (tx) => {
       await touchOutcomesForProof(tx, tenantId, outcomeIds, actingUserId);

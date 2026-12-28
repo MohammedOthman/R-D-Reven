@@ -1260,8 +1260,7 @@ product rules, so change them here first if they are wrong.
   change a figure, prove it and approve it. Outcomes and decisions have no
   exception. Agreement and rule versions have one, for an organization where
   nobody else could approve; a disabled account does not count as somebody
-  else. If every approver has edited a draft, another approver must be invited
-  or one of them must draft a fresh version.
+  else. If every approver has edited a draft, another approver must be invited or one of them must draft a fresh version. An Owner could suspend the other approvers and then count as the only one; the suspensions and `soleApprover` are both in the audit trail, and stopping it would leave some organizations unable to approve anything. An author who could approve may withdraw their own pending decision, which records it as rejected, so a review never waits on a decision nobody can settle.
 - **Evidence on a verified outcome is final.** The verifier vouched for the
   proof they saw. Requesting more evidence reopens it.
 - **Finished initiatives and reviews are closed**, minutes included. Actions
@@ -1293,8 +1292,8 @@ product rules, so change them here first if they are wrong.
   Existing duplicates stay and stay editable. The check adds about 3 s to a
   1,000-row import with a few thousand partners; a normalized unique column
   would remove that, once existing duplicates are merged.
-- **Choosing columns again clears forced rows**, since the reason for forcing
-  them may be gone.
+- **Choosing columns again clears forced rows**, since the reason for forcing them may be gone.
+- **An owner or sponsor who is not an active member is left out, and the preview says so** on the row. The row itself still goes in.
 
 **Web**
 

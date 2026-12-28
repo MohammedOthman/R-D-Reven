@@ -15,6 +15,12 @@ const HOUR_MS = 60 * 60 * 1000;
 @Injectable()
 export class AuthLimits {
   private readonly limiter = new AttemptLimiter();
+  /**
+   * Kept apart, because anyone can add entries here with made-up addresses. In
+   * one shared store, enough of them would push out the counts of failed
+   * sign-ins and give a guesser a fresh start.
+   */
+  private readonly resets = new AttemptLimiter();
 
   /** Runs `attempt`, counting it only if the credentials turn out to be wrong. */
   async signIn<T>(email: string, address: string, attempt: () => Promise<T>): Promise<T> {
@@ -26,7 +32,7 @@ export class AuthLimits {
     };
     const everywhere: AttemptLimit[] = [
       { key: `sign-in-account ${account}`, max: 50, windowMs: QUARTER_HOUR_MS },
-      { key: `sign-in-address ${address}`, max: 300, windowMs: QUARTER_HOUR_MS },
+      { key: `sign-in-address ${address}`, max: 1000, windowMs: QUARTER_HOUR_MS },
     ];
     this.take([here, ...everywhere]);
     try {
@@ -48,10 +54,13 @@ export class AuthLimits {
     this.take([{ key: `accept-invite ${address}`, max: 100, windowMs: HOUR_MS }]);
   }
 
-  /** False when this account has been sent enough emails. The caller must not say so. */
-  mayRequestReset(email: string): boolean {
-    const key = `reset ${email.toLowerCase()}`;
-    return this.limiter.take([{ key, max: 5, windowMs: HOUR_MS }]) === 0;
+  /** False when this account, or this address, has asked often enough. The caller must not say so. */
+  mayRequestReset(email: string, address: string): boolean {
+    const seconds = this.resets.take([
+      { key: `address ${address}`, max: 100, windowMs: HOUR_MS },
+      { key: `email ${email.toLowerCase()}`, max: 5, windowMs: HOUR_MS },
+    ]);
+    return seconds === 0;
   }
 
   private take(limits: AttemptLimit[]): void {

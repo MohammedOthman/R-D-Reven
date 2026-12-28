@@ -95,17 +95,17 @@ describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
       const old = browser.cookies.refresh_token!;
       expect((await browser.send('POST', '/auth/refresh')).statusCode).toBe(200);
       const user = (await browser.send('GET', '/auth/me')).json().user;
-      const minuteAgo = new Date(Date.now() - 60_000);
+      const longAgo = new Date(Date.now() - 5 * 60_000);
       const rotated = await prisma.refreshToken.findFirstOrThrow({
         where: { userId: user.id, revokedAt: { not: null } },
       });
       await prisma.refreshToken.updateMany({
         where: { userId: user.id, createdAt: rotated.revokedAt! },
-        data: { createdAt: minuteAgo },
+        data: { createdAt: longAgo },
       });
       await prisma.refreshToken.update({
         where: { id: rotated.id },
-        data: { revokedAt: minuteAgo },
+        data: { revokedAt: longAgo },
       });
       const replay = new Browser(app);
       replay.cookies.refresh_token = old;

@@ -144,14 +144,16 @@ export class ContributionsService {
     { version, observedAt, ...data }: UpdateContributionInput,
     actingUserId: string,
   ): Promise<Contribution> {
-    const { evidence: _evidence, ...current } = await this.get(tenantId, contributionId);
+    const { evidence, ...current } = await this.get(tenantId, contributionId);
+    // Older evidence could tie this contribution to an outcome it was not made for.
+    const outcomeIds = [current.outcomeId, ...evidence.map((item) => item.outcomeId)];
     if (observedAt === undefined && Object.values(data).every((value) => value === undefined)) {
       throw nothingToChange();
     }
 
     try {
       const updated = await prisma.$transaction(async (tx) => {
-        await touchOutcomesForProof(tx, tenantId, [current.outcomeId], actingUserId);
+        await touchOutcomesForProof(tx, tenantId, outcomeIds, actingUserId);
         return tx.contribution.update({
           where: { id: contributionId, tenantId, version },
           data: {

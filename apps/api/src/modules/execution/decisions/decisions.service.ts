@@ -170,11 +170,16 @@ export class DecisionsService {
       }
       // INV-004: a decision cannot be approved by an unauthorized role or by
       // anyone who wrote it, whether they recorded it or changed it later.
-      if (withEditor(current.contentEditorIds, current.createdById).includes(actingUserId)) {
+      // Turning down your own is only withdrawing it, and without that a review
+      // could wait for ever on a decision nobody else is able to settle.
+      if (
+        status === 'APPROVED' &&
+        withEditor(current.contentEditorIds, current.createdById).includes(actingUserId)
+      ) {
         throw new ForbiddenException(
           withReason(
             'execution.ownDecision',
-            'You wrote or edited this decision, so someone else must approve or reject it.',
+            'You wrote or edited this decision, so someone else must approve it.',
           ),
         );
       }
@@ -189,21 +194,25 @@ export class DecisionsService {
     }
 
     try {
-      const updated = await prisma.decision.update({
-        where: { id: decisionId, tenantId, version },
-        data: {
-          ...data,
-          contentEditorIds: editingContent
-            ? withEditor(current.contentEditorIds, actingUserId)
-            : undefined,
-          effectiveDate: data.effectiveDate ? new Date(data.effectiveDate) : undefined,
-          status,
-          approvedById: status ? actingUserId : undefined,
-          approvalNote: status ? approvalNote : undefined,
-          decidedAt: status ? new Date() : undefined,
-          updatedById: actingUserId,
-          version: { increment: 1 },
-        },
+      const updated = await prisma.$transaction(async (tx) => {
+        // A completed review is closed with everything decided in it.
+        if (current.reviewId) await lockOpenReview(tx, tenantId, current.reviewId);
+        return tx.decision.update({
+          where: { id: decisionId, tenantId, version },
+          data: {
+            ...data,
+            contentEditorIds: editingContent
+              ? withEditor(current.contentEditorIds, actingUserId)
+              : undefined,
+            effectiveDate: data.effectiveDate ? new Date(data.effectiveDate) : undefined,
+            status,
+            approvedById: status ? actingUserId : undefined,
+            approvalNote: status ? approvalNote : undefined,
+            decidedAt: status ? new Date() : undefined,
+            updatedById: actingUserId,
+            version: { increment: 1 },
+          },
+        });
       });
       await recordAuditEvent(tenantId, {
         actorId: actingUserId,

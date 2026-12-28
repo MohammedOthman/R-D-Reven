@@ -28,7 +28,7 @@
   "execution.nextReviewNotAhead": "يجب أن يكون تاريخ المراجعة القادمة بعد اليوم.",
   "execution.nextReviewRequired": "حدِّد تاريخ المراجعة القادمة قبل إكمال هذه المراجعة.",
   "execution.nothingToChange": "لا يتضمن هذا الطلب أي تغيير.",
-  "execution.ownDecision": "شاركتَ في كتابة هذا القرار أو تعديله، لذا يجب أن يعتمده أو يرفضه شخص آخر.",
+  "execution.ownDecision": "شاركتَ في كتابة هذا القرار أو تعديله، لذا يجب أن يعتمده شخص آخر.",
   "execution.partnershipNotFound": "تعذّر العثور على هذه الشراكة.",
   "execution.remainingActionsRequired": "حدِّد ما سيحدث للإجراءات المتبقية قبل إكمال هذه المبادرة.",
   "execution.reviewChanged": "غيَّر شخص آخر هذه المراجعة. حدِّث الصفحة ثم حاول مرة أخرى.",

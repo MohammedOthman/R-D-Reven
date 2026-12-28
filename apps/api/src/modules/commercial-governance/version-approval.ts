@@ -20,6 +20,7 @@ const APPROVE_ROLES: MembershipRole[] = ['OWNER', 'ADMIN', 'REVIEWER'];
 interface VersionState {
   version: number;
   approvalStatus: 'DRAFT' | 'APPROVED';
+  createdById: string;
   contentEditorIds: string[];
 }
 
@@ -93,9 +94,9 @@ export async function assertMayChangeVersion(
 export async function assertIndependentApprover(
   tenantId: string,
   userId: string,
-  { contentEditorIds }: VersionState,
+  { createdById, contentEditorIds }: VersionState,
 ): Promise<{ soleApprover?: true }> {
-  if (!contentEditorIds.includes(userId)) return {};
+  if (createdById !== userId && !contentEditorIds.includes(userId)) return {};
   const others = await prisma.membership.count({
     where: {
       tenantId,
