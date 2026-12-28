@@ -281,8 +281,9 @@
   align-items: center;
   gap: 7px;
   min-height: 34px;
-  padding: 0 12px;
-  border-radius: 9999px;
+  padding: 5px 12px;
+  text-align: start;
+  border-radius: 17px;
   border: 1px solid var(--eco-line);
   background: #fbfaf7;
   color: #364156;
@@ -313,6 +314,10 @@
   flex-shrink: 0;
 }
 
+.eco-group-pill[aria-pressed='true'] .eco-group-count {
+  opacity: 1;
+}
+
 .eco-group-pill[aria-pressed='true'] .eco-group-dot {
   box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.85);
 }
@@ -321,7 +326,7 @@
   font-family: var(--font-label);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.72;
+  opacity: 0.8;
 }
 
 /* ---- Studio Split ---- */
@@ -357,29 +362,34 @@
   height: auto;
   min-height: 460px;
   cursor: grab;
-  touch-action: none;
+  /* One finger scrolls the page. The map handles two fingers itself. */
+  touch-action: pan-x pan-y;
   user-select: none;
+}
+
+/* Drawn in screen pixels whatever the zoom. --eco-unit is the number of map
+   units in one pixel, set on the map as it moves. */
+.eco-screen-size {
+  transform: scale(var(--eco-unit, 1));
 }
 
 .eco-stage-svg:active {
   cursor: grabbing;
 }
 
-.eco-stage-chrome-top {
-  position: absolute;
-  top: 14px;
-  inset-inline: 14px;
+.eco-stage-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  pointer-events: none;
-  z-index: 4;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.08);
+  background: rgb(10 15 28 / 0.8);
 }
 
 .eco-lens-group,
 .eco-controls-group {
-  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -573,7 +583,20 @@
   font-family: var(--font-label);
   font-size: 11px;
   letter-spacing: 0.04em;
-  color: #7d91b5;
+  color: #93a6c8;
+}
+
+.eco-stage-hint--touch {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .eco-stage-hint--pointer {
+    display: none;
+  }
+  .eco-stage-hint--touch {
+    display: inline;
+  }
 }
 
 /* SVG Motion & Micro-interactions */
@@ -583,7 +606,12 @@
   font-weight: 500;
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
-  fill: #90a4c7;
+  fill: #a3b5d6;
+  /* An outline in the map's own colour, so a name stays readable over circles. */
+  stroke: #0f1629;
+  stroke-width: 4px;
+  paint-order: stroke;
+  unicode-bidi: plaintext;
   pointer-events: none;
   user-select: none;
 }
@@ -611,6 +639,11 @@
   transition: opacity 200ms var(--eco-ease);
 }
 
+.eco-stage-svg[data-dense] .eco-node-group,
+.eco-stage-svg[data-dense] .eco-arc {
+  transition: none;
+}
+
 .eco-node-group:focus-visible .eco-node-circle {
   stroke: #aec5ff;
   stroke-width: 3px;
@@ -619,7 +652,6 @@
 .eco-node-monogram {
   font-family: var(--font-display);
   font-weight: 700;
-  fill: #ffffff;
   pointer-events: none;
   user-select: none;
 }
@@ -629,6 +661,8 @@
   font-size: 12px;
   font-weight: 600;
   fill: #eef3ff;
+  /* A shortened Latin name keeps its dots at its own end in Arabic. */
+  unicode-bidi: plaintext;
   pointer-events: none;
   user-select: none;
 }
@@ -763,6 +797,43 @@
   font-size: 13px;
   color: #5b6172;
   line-height: 1.5;
+}
+
+.eco-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.eco-inspector-header + .eco-actions-row {
+  margin-top: 14px;
+}
+
+.eco-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid #d6dfef;
+  background: #ffffff;
+  color: #364156;
+  font-size: 12.5px;
+  font-weight: 600;
+  transition:
+    background-color 160ms var(--eco-ease),
+    border-color 160ms var(--eco-ease);
+}
+
+.eco-action-btn:hover:not(:disabled) {
+  background: #f2f5fc;
+  border-color: #b7c8ff;
+}
+
+.eco-action-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .eco-section-label {
@@ -1049,6 +1120,64 @@
 .eco-table-company-name {
   font-weight: 600;
   color: var(--eco-navy);
+  text-align: start;
+}
+
+.eco-table-company-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* A Latin name reads left to right in Arabic but still sits at the row's start. */
+[dir='rtl'] .eco-table-company-name,
+[dir='rtl'] .eco-match-name,
+[dir='rtl'] .eco-inspector-title,
+[dir='rtl'] .eco-hover-card-name {
+  text-align: right;
+}
+
+.eco-table-more {
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+  border-top: 1px solid #eef0f6;
+}
+
+/* ---- Archived companies ---- */
+.eco-archived {
+  border-radius: 16px;
+  border: 1px solid var(--eco-line);
+  background: #ffffff;
+}
+
+.eco-archived summary {
+  padding: 16px 24px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #364156;
+  cursor: pointer;
+}
+
+.eco-archived li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid #eef0f6;
+}
+
+.eco-archived-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--eco-navy);
+}
+
+.eco-archived-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .eco-table-company-city {
@@ -1437,7 +1566,11 @@
     gap: 8px;
   }
   .eco-metric-cell {
-    padding: 12px;
+    padding: 12px 8px;
+  }
+  .eco-metric-label {
+    font-size: 10.5px;
+    letter-spacing: 0;
   }
   .eco-metric-value {
     font-size: 22px;
@@ -1447,6 +1580,18 @@
   }
   .eco-minimap {
     display: none;
+  }
+  .eco-stage-bar {
+    padding: 8px;
+    gap: 6px;
+  }
+  .eco-lens-btn {
+    padding: 0 9px;
+  }
+  .eco-lens-group,
+  .eco-controls-group {
+    gap: 2px;
+    padding: 3px;
   }
 }
 

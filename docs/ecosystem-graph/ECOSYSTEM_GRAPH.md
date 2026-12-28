@@ -8,8 +8,8 @@ build it without breaking a non-goal in `docs/brand/PRODUCT_UNDERSTANDING.md`.
 
 Shipped on `main`: tenant-owned `Account` records (`portfolio/accounts`), the
 derived `AccountSimilarityEdge` read model and `intelligence/ecosystem-graph/`
-module (scoring, modularity communities, PageRank, layout, API routes, and
-pilot example dataset), plus the `/ecosystem` and
+module (scoring, modularity communities, PageRank, layout, the stored map, API
+routes, and pilot example dataset), plus the `/ecosystem` and
 `/ecosystem/accounts/[accountId]` web surfaces.
 
 ## 1. Where this starts
@@ -197,23 +197,62 @@ model EcosystemEdge {
 ## 6. What the shipped code does and does not do
 
 - **Data model & API (`apps/api`, `packages/db`)**: tenant-owned `Account`
-  table in `portfolio/accounts` and derived `AccountSimilarityEdge` read model
-  in `intelligence/ecosystem-graph`. Routes under
-  `/tenants/:tenantId/ecosystem` serve `GET graph`, `GET accounts/:accountId`,
-  `POST rebuild` (Owner/Admin), and pilot/non-production `POST seed-example`
-  (Owner/Admin).
-- **Scoring & graph (`apps/api/src/modules/intelligence/ecosystem-graph/`)**:
-  IDF-weighted bibliographic coupling across `technologies`, `keywords`,
-  `industries`, and `lists` (`coupling.ts`), top-3 union sparsification,
-  deterministic greedy modularity communities, PageRank centrality, stable
-  grouped layout, and provenance metadata (`graph.ts`). Every edge stores its
-  per-family scores and evidence.
+  table in `portfolio/accounts`, derived `AccountSimilarityEdge` read model and
+  the finished map in `EcosystemGraphSnapshot`, both in
+  `intelligence/ecosystem-graph`. Routes under `/tenants/:tenantId`:
+  `GET ecosystem/graph`, `GET ecosystem/accounts/:accountId`,
+  `POST ecosystem/rebuild` (Owner/Admin), pilot/non-production
+  `POST ecosystem/seed-example` (Owner/Admin), and for Owner/Admin/Manager
+  `POST accounts`, `PATCH ecosystem/accounts/:accountId` (edit, archive,
+  restore) and `GET ecosystem/archived-accounts`.
+- **Scoring (`coupling.ts`)**: IDF-weighted bibliographic coupling across
+  `technologies` and `keywords`, Jaccard over `industries`, and shared `lists`,
+  weighted 0.40 / 0.35 / 0.15 / 0.10. An index from each feature to its
+  accounts means only pairs that share something are scored; a feature every
+  account has weighs nothing and is skipped. Each account's three strongest
+  connections are kept, with per-family scores and evidence. A test checks the
+  result against scoring every pair by hand.
+- **Map (`graph.ts`, `layout.ts`)**: deterministic greedy modularity
+  communities, PageRank centrality, and a force layout that keeps circles apart
+  by their drawn size. Nothing is held inside a box; the map is measured
+  afterwards. The response carries `world` (its width and height, 1000 × 680 or
+  larger in the same shape) and each node's `radius`, which the canvas draws as
+  given. A group whose companies share no word has `label: null`, and the web
+  app numbers it in the reader's language.
+- **When the map is drawn again**: the stored map is served while its
+  fingerprint (id, version and time of every active account, id and time of
+  every stored edge, and the calculation and map versions) still matches.
+  Otherwise the first reader draws it and simultaneous readers in that process
+  wait for the same result. Opening one company never draws the map. A stored
+  edge holds only while neither account has changed since `refreshedAt`, so a
+  new, edited or restored account is compared again on the next read and the
+  others keep their scores until **Refresh map**.
+- **Limits**: 2,000 active accounts per organization
+  (`MAX_COMPANIES_ON_MAP`). Adding or restoring one more answers 422
+  `ecosystem.mapFull`. The calculations pause so that other organizations'
+  requests get through. Measured on a shared 4-core machine with about 40
+  tools and 30 topics per account:
+
+  | Accounts | First map | Refresh map | Stored map | One company | Longest pause for others |
+  | -------- | --------- | ----------- | ---------- | ----------- | ------------------------ |
+  | 300      | 0.2 s     | 0.1 s       | 7 ms       | 13 ms       | 22 ms                    |
+  | 1,000    | 0.6 s     | 0.2 s       | 22 ms      | 18 ms       | 22 ms                    |
+  | 2,000    | 1.4 s     | 0.6 s       | 38 ms      | 22 ms       | 33 ms                    |
+
+- **Example data (`example-data.ts`)**: 13 example companies with illustrative
+  tools, topics, sector codes and lists. Their connections are computed like
+  anyone else's, so every percentage follows from what the profile shows and
+  Refresh map changes nothing. Profiles label them "Example data".
 - **Web studio (`apps/web`)**: `/ecosystem` (Deep Navy hero, synced
-  search/group filters, interactive constellation map with Focus/Full map
-  lenses, 2-step warm bridge paths, node dragging, hover preview cards,
-  minimap, visual match inspector, and synced company directory) and
-  `/ecosystem/accounts/[accountId]` (company facts, closest matches across all
-  four signal families, linked partners, and signal completeness).
+  search/group filters with the largest groups first, interactive constellation
+  map with Focus/Full map lenses, 2-step warm bridge paths, node dragging, hover
+  preview cards, minimap, visual match inspector, and synced company directory)
+  and `/ecosystem/accounts/[accountId]` (company facts, closest matches across
+  all four signal families, linked partners, and signal completeness). Both
+  offer Edit and Archive. Names on the map keep a readable size at any zoom and
+  give way when crowded. One finger scrolls the page, two fingers move and zoom
+  the map. The map is one tab stop with arrow keys inside, and each directory
+  row has a button that does the same.
 - **Not yet shipped**: CSV/Apollo account import, person/contact records,
   partner-node overlay and warm-path routing through partners, Share Grant
   account-mapping overlap matrices (S1), revenue-share attribution edges (S2),

@@ -4,35 +4,25 @@ import { ArrowLeft, ArrowUpRight, Building2, Handshake } from 'lucide-react';
 import { Link } from '@/src/i18n/navigation';
 import { getCurrentTenant } from '@/src/lib/tenant/session';
 import { getEcosystemAccount } from '@/src/lib/ecosystem/session';
-import type { FeatureFamily } from '@/src/lib/ecosystem/types';
+import { CompanyActions, RestoreCompanyButton } from '@/src/components/ecosystem/CompanyActions';
 import {
+  FAMILY_LABEL,
   FEATURE_FAMILIES,
   companyMonogram,
+  groupName,
   groupTone,
 } from '@/src/components/ecosystem/ecosystem-visuals';
 import { workspaceMetadata } from '@/src/lib/workspace-metadata';
 import '../../ecosystem.css';
 
 const READ_ROLES = ['OWNER', 'ADMIN', 'EXECUTIVE', 'MANAGER', 'REVIEWER'];
-
-function familyLabelKey(family: FeatureFamily): 'tools' | 'topics' | 'industry' | 'lists' {
-  switch (family) {
-    case 'technologies':
-      return 'tools';
-    case 'keywords':
-      return 'topics';
-    case 'industries':
-      return 'industry';
-    case 'lists':
-      return 'lists';
-  }
-}
+const WRITE_ROLES = ['OWNER', 'ADMIN', 'MANAGER'];
 
 function Chips({ values }: { values: string[] }) {
   return (
     <div className="eco-chips">
       {values.map((value) => (
-        <span key={value} className="eco-chip">
+        <span key={value} className="eco-chip" dir="auto">
           {value}
         </span>
       ))}
@@ -82,7 +72,12 @@ export default async function EcosystemAccountPage({
   const account = detail.account;
 
   const tone = groupTone(detail.group?.id ?? 0);
-  const location = [account.hqCity, account.hqCountry].filter(Boolean).join(', ');
+  const archived = account.status === 'ARCHIVED';
+  const canWrite = WRITE_ROLES.includes(role);
+  const group = detail.group ? groupName(detail.group, t) : '';
+  // The comma follows the script of the place names, not of the page.
+  const comma = /[\u0600-\u06ff]/.test(account.hqCity ?? '') ? '، ' : ', ';
+  const location = [account.hqCity, account.hqCountry].filter(Boolean).join(comma);
   const teamSize = account.headcount ? number.format(account.headcount) : '';
   const domainsAndRevenue = [account.domains.join(', '), account.revenue]
     .filter(Boolean)
@@ -136,20 +131,50 @@ export default async function EcosystemAccountPage({
           <div className="eco-profile-headline">
             <span
               className="eco-monogram-badge"
-              style={{ backgroundColor: tone.fill }}
+              style={{ backgroundColor: tone.fill, color: tone.ink }}
               aria-hidden="true"
             >
               {companyMonogram(account.name)}
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-3">
-                <h1 id="account-profile-heading">{account.name}</h1>
-                {detail.group && (
-                  <span className="eco-hub-badge eco-hub-badge--on-navy">{detail.group.label}</span>
+                <h1 id="account-profile-heading">
+                  <bdi>{account.name}</bdi>
+                </h1>
+                {group && (
+                  <span className="eco-hub-badge eco-hub-badge--on-navy">
+                    <bdi>{group}</bdi>
+                  </span>
+                )}
+                {account.source === 'SEED' && (
+                  <span className="eco-hub-badge eco-hub-badge--on-navy">{t('exampleData')}</span>
                 )}
               </div>
-              <p className="eco-hero-lead mt-2">{a('description')}</p>
+              <p className="eco-hero-lead mt-2">
+                {archived
+                  ? t('archive.notice')
+                  : account.source === 'SEED'
+                    ? a('exampleNote')
+                    : a('description')}
+              </p>
             </div>
+            {canWrite && (
+              <div className="eco-actions-row">
+                {archived ? (
+                  <RestoreCompanyButton
+                    tenantId={tenant.id}
+                    account={account}
+                    className="eco-btn-hero-primary"
+                  />
+                ) : (
+                  <CompanyActions
+                    tenantId={tenant.id}
+                    company={account}
+                    className="eco-btn-hero-secondary"
+                  />
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -157,7 +182,7 @@ export default async function EcosystemAccountPage({
         <dl className="eco-facts-strip" aria-label={a('detailsTitle')}>
           <Fact label={a('hq')} value={location} empty={a('notSet')} />
           <Fact label={t('employeesHeader')} value={teamSize} empty={a('notSet')} />
-          <Fact label={t('group')} value={detail.group?.label ?? ''} empty={a('notSet')} />
+          <Fact label={t('group')} value={group} empty={a('notSet')} />
           <Fact label={a('parent')} value={account.parentName ?? ''} empty={a('notSet')} />
           <Fact
             label={`${a('domains')} / ${a('revenue')}`}
@@ -176,7 +201,9 @@ export default async function EcosystemAccountPage({
               <p>{a('closestDescription')}</p>
             </div>
             <div className="eco-panel-body">
-              {detail.neighbours.length === 0 ? (
+              {archived ? (
+                <p className="text-muted-body text-sm">{t('archive.notice')}</p>
+              ) : detail.neighbours.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[var(--border-default)] p-5">
                   <p className="text-ink text-sm font-semibold">{a('noNeighboursTitle')}</p>
                   <p className="text-muted-body mt-1 text-xs">{a('noNeighboursDescription')}</p>
@@ -208,7 +235,7 @@ export default async function EcosystemAccountPage({
                             href={`/ecosystem/accounts/${neighbour.id}`}
                             className="eco-profile-match-link inline-flex items-center gap-1"
                           >
-                            {neighbour.name}
+                            <bdi>{neighbour.name}</bdi>
                             <ArrowUpRight
                               className="size-3.5 rtl:-scale-x-100"
                               aria-hidden="true"
@@ -232,7 +259,7 @@ export default async function EcosystemAccountPage({
                             return (
                               <div key={component.family} className="eco-signal-row">
                                 <div className="eco-signal-row-head">
-                                  <span>{t(familyLabelKey(component.family))}</span>
+                                  <span>{t(FAMILY_LABEL[component.family])}</span>
                                   <span className="eco-signal-row-pct">
                                     {t('signalScore', { score: signalPct })}
                                   </span>
@@ -270,7 +297,9 @@ export default async function EcosystemAccountPage({
                   {detail.partners.map((partner) => (
                     <li key={partner.partnerId} className="eco-partner-row">
                       <div className="min-w-0">
-                        <p className="eco-partner-name">{partner.name}</p>
+                        <p className="eco-partner-name">
+                          <bdi>{partner.name}</bdi>
+                        </p>
                         <p className="eco-partner-meta">
                           {[
                             partner.health ? partnershipT(`health.${partner.health}`) : null,
@@ -304,7 +333,9 @@ export default async function EcosystemAccountPage({
                       total: signalSections.length,
                     })}
                   </span>
-                  <span className="eco-match-pct">{completenessPct}%</span>
+                  <span className="eco-match-pct">
+                    {t('signalScore', { score: completenessPct })}
+                  </span>
                 </div>
                 <div className="eco-bar-track" aria-hidden="true">
                   <div className="eco-bar-fill" style={{ width: `${completenessPct}%` }} />
@@ -342,7 +373,9 @@ function Fact({ label, value, empty }: { label: string; value: string; empty: st
   return (
     <div className="eco-fact-item">
       <dt className="eco-fact-label">{label}</dt>
-      <dd className={`eco-fact-value ${value ? '' : 'eco-fact-value--muted'}`}>{value || empty}</dd>
+      <dd className={`eco-fact-value ${value ? '' : 'eco-fact-value--muted'}`}>
+        <bdi>{value || empty}</bdi>
+      </dd>
     </div>
   );
 }
