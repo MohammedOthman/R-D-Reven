@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AgreementsService } from './agreements.service';
 import { CreateAgreementDto } from './dto/create-agreement.dto';
@@ -52,7 +63,8 @@ export class AgreementsController {
   @Patch(':agreementId')
   @RequireRole(...WRITE_ROLES)
   @ApiOperation({
-    summary: 'Edit an agreement or move it through a controlled status transition (AGR-05) — requires the last-read version.',
+    summary:
+      'Edit an agreement or move it through a controlled status transition (AGR-05) — requires the last-read version.',
   })
   async update(
     @Param('tenantId') tenantId: string,

@@ -1218,20 +1218,27 @@ objects."` has `next-intl`/ICU parse `{ label, ... }` as a message
   the §18-later item; it needs Revenue Event/Claim data that does not
   exist yet. Every stored edge carries the weights and calculation version
   it was built with, so a later change never silently rewrites history.
-- **The pilot seed stores the documented edges verbatim.** The source
-  published account-level results and the 31 displayed edges, not each
-  account's full technology list (and the Apollo export is deliberately
-  excluded). Recomputing from reconstructed feature lists would have
-  invented numbers. Seeded edges therefore carry
-  `seed/account-graph/2026-11` and are replaced the moment a real rebuild
-  runs. Seeding is restricted to `PILOT_AUTO_LOGIN=true` or non-production
-  and returns 404 otherwise; the authenticated app has no seed button.
+- **Example connections are computed, not stored.** The seed used to copy 31
+  published scores whose parts were not on the companies' profiles, so a
+  profile could show "Sector 67%" beside "No sector codes" and Refresh map
+  changed every number. The example companies now carry illustrative details
+  and get their connections from the normal formula. Older seeded edges are
+  ignored on read. Seeding is restricted to `PILOT_AUTO_LOGIN=true` or
+  non-production and returns 404 otherwise.
+- **A map holds up to 2,000 companies.** At that size the API draws it in about
+  1.5 seconds and a browser still pans it at about 20 frames a second without a
+  graphics card. The limit is checked when a company is added or restored; the
+  map itself is never refused.
+- **An edited company is compared again at once; the others wait for Refresh
+  map.** Rarity weights shift a little with every change, and moving everyone's
+  scores after each edit would make the map restless.
+- **Archived companies cannot be edited, only restored.** An edit would have no
+  visible effect.
+- **On a phone the map opens on the selected company and its matches**, not on
+  the whole map, which is unreadable at that width. "Fit map" shows everything.
 - **No graph database.** Tenant-sized graphs (tens to low thousands) fit
   in Postgres arrays plus a derived edge table; Neo4j/pgvector would add
-  operational surface before the graph has proven its value. The graph
-  route computes on read when no stored edges exist and is guarded for
-  synchronous builds; a background job is a later concern, not a silent
-  omission.
+  operational surface before the graph has proven its value. The finished map is stored per organization and drawn again only when something on it changes. Drawing pauses often enough not to hold up other requests; a background job is a later concern, not a silent omission.
 - **Plain B2B copy is now a product standard, not a one-off.** See
   `docs/COPY.md`. State-machine vocabulary ("available transitions",
   "disposition", "governed relationship", "immutable", "snapshot") was

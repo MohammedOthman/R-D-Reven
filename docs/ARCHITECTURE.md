@@ -790,39 +790,38 @@ because they answer different questions, and a company can be both.
   `AccountSimilarityEdge` is a derived read model owned by
   `intelligence`; it stores each edge's component scores and evidence, so
   the UI can always explain a connection (PRD §1.4's "no black-box
-  recommendations"). There is no graph database. A newly added account is
-  connected on the graph's next read (or by an explicit rebuild), so the
-  portfolio write path never calls into the read model.
+  recommendations"). There is no graph database. An account that is new, edited or restored is newer than any connection stored for it, which is how the graph knows to compare it again on its next read, so the portfolio write path never calls into the read model.
 - **Scoring.** `coupling.ts` implements IDF-weighted bibliographic
   coupling over tools and topics, Jaccard over NAICS codes, and the
   co-listing signal (a shared list only counts when it does not contain
   every account). Weights are the documented 0.40 / 0.35 / 0.15 / 0.10.
-  `graph.ts` adds top-k sparsification (k = 3), greedy-modularity
+  Only pairs that share a feature are scored (an index from feature to accounts); a feature every account has weighs nothing and is skipped. The result is identical to scoring every pair. `graph.ts` adds top-k sparsification (k = 3), greedy-modularity
   communities (Louvain's local-moving phase — plain label propagation
-  collapses a connected graph into one group), weighted PageRank and a
-  deterministic grouped layout. Every derived result carries `calculationVersion`, weights and
+  collapses a connected graph into one group), weighted PageRank; `layout.ts` adds a deterministic layout that keeps circles apart by drawn size and returns the map's `world` size and each node's `radius`, so API and canvas share one contract. Long calculations are generators that pause (`steps.ts`), so they hold the event loop for a few tens of milliseconds at most. Every derived result carries `calculationVersion`, weights and
   `refreshedAt`.
-- **Stored vs. computed.** The graph route serves stored edges when they
-  exist; otherwise it computes them from account features and sparsifies
-  on read (tenant-sized datasets only). `POST .../ecosystem/rebuild`
-  recomputes and replaces the stored edges for Owner/Admin.
-- **The pilot seed.** `example-data.ts` transcribes the 13 accounts and
-  the 31 documented edges from `ACCOUNT_GRAPH.md`. The source published
-  account-level results, not each account's full feature list, so the
-  seed stores the documented edges verbatim with
-  `calculationVersion = seed/account-graph/2026-11`. It is available only
-  when `PILOT_AUTO_LOGIN=true` or outside production
-  (`POST .../ecosystem/seed-example`), and it is idempotent. The
-  authenticated production app never exposes it.
+- **Stored vs. computed.** The finished map is stored in
+  `EcosystemGraphSnapshot` under a fingerprint of the accounts and edges it was
+  built from. Reads serve it while the fingerprint matches; otherwise the first
+  reader draws it and simultaneous readers wait for the same result. Opening
+  one company never draws the map. `POST .../ecosystem/rebuild` recomputes and
+  replaces the stored edges for Owner/Admin. Stored edges from another
+  `calculationVersion` are ignored and computed afresh.
+- **Editing.** `PATCH .../ecosystem/accounts/:id` takes `{version, ...fields}`
+  (null clears) and/or `{status}`, audited as `account_updated`,
+  `account_archived` and `account_restored`. Archiving sets `normalizedDomain`
+  to null and keeps `domains`, so restoring can take the domain back or answer
+  409 `ecosystem.restoreDomainTaken`. `GET .../ecosystem/archived-accounts`
+  lists what can be restored.
+- **The pilot seed.** `example-data.ts` holds 13 example companies with
+  illustrative tools, topics, NAICS codes and lists. Their connections are
+  computed with the normal formula, so Refresh map changes nothing. Available
+  only when `PILOT_AUTO_LOGIN=true` or outside production, and idempotent.
 - **RBAC.** Read follows "Portfolio read" (Owner/Admin/Executive/Manager/
-  Reviewer; Guest excluded). Manual account creation is
-  Owner/Admin/Manager; seeding and rebuild are Owner/Admin. No cross-tenant
+  Reviewer; Guest excluded). Creating, editing, archiving and restoring accounts is Owner/Admin/Manager; seeding and rebuild are Owner/Admin. No cross-tenant
   matching, sharing or benchmarking: that is the §18 "Later" scope, not
   this feature.
-- **Web.** `/ecosystem` renders an SVG map (cluster halos, node size by
-  headcount, edge width by score, pan/zoom, hover/selection), a
-  plain-language evidence panel, group filters, and a table equivalent
-  for keyboard and screen-reader users. `/ecosystem/accounts/[id]` is the
+- **Web.** `/ecosystem` renders an SVG map (cluster halos, node size by headcount, edge width by score, pan/zoom, hover/selection). Names are a fixed size on screen and hidden by importance when crowded; the map is one tab stop with arrow keys; one finger scrolls the page, two fingers move and zoom the map. Beside it are a
+  plain-language evidence panel, group filters, and a table with an equal button in every row. `/ecosystem/accounts/[id]` is the
   shareable detail page. The copy standard lives in `docs/COPY.md`; the
   UI never exposes IDF, cosine, PageRank or "node".
 - **Not built yet:** CSV import (Apollo-shaped), contacts/personas, and the

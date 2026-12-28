@@ -362,7 +362,7 @@ CSV Import already established for onboarding.
     co-listing; stores per-edge component scores and evidence; sparsifies
     to each account's strongest three edges; and adds deterministic
     communities, PageRank and a stable grouped layout. The pilot can load
-    the 13 documented example accounts and 31 edges for demonstration
+    13 example companies for demonstration, connected by the normal formula
     (`PILOT_AUTO_LOGIN`/non-production only); production tenants add
     accounts manually until CSV import lands. Within-tenant only — the
     shared/cross-tenant graph remains §18 "Later". Plain B2B copy standard

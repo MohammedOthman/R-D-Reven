@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { UnprocessableEntityException } from '@nestjs/common';
-import { assertValidDefinition, evaluateRule } from '../src/modules/commercial-governance/commercial-rules/rule-engine';
+import {
+  assertValidDefinition,
+  evaluateRule,
+} from '../src/modules/commercial-governance/commercial-rules/rule-engine';
 
 describe('assertValidDefinition', () => {
   it('rejects a non-object definition', () => {
@@ -9,7 +12,10 @@ describe('assertValidDefinition', () => {
 
   it('rejects a combinator that is not AND/OR', () => {
     expect(() =>
-      assertValidDefinition({ combinator: 'XOR', conditions: [{ field: 'a', operator: 'eq', value: 1 }] }),
+      assertValidDefinition({
+        combinator: 'XOR',
+        conditions: [{ field: 'a', operator: 'eq', value: 1 }],
+      }),
     ).toThrow(UnprocessableEntityException);
   });
 
@@ -30,7 +36,10 @@ describe('assertValidDefinition', () => {
 
   it('rejects a condition missing a comparison value', () => {
     expect(() =>
-      assertValidDefinition({ combinator: 'AND', conditions: [{ field: 'amount', operator: 'eq' }] }),
+      assertValidDefinition({
+        combinator: 'AND',
+        conditions: [{ field: 'amount', operator: 'eq' }],
+      }),
     ).toThrow(UnprocessableEntityException);
   });
 
@@ -77,8 +86,12 @@ describe('evaluateRule', () => {
         { field: 'name', operator: 'contains' as const, value: 'Globex' },
       ],
     };
-    expect(evaluateRule(definition, { region: 'APAC', name: 'Globex Consolidated' }).result).toBe(true);
-    expect(evaluateRule(definition, { region: 'NA', name: 'Globex Consolidated' }).result).toBe(false);
+    expect(evaluateRule(definition, { region: 'APAC', name: 'Globex Consolidated' }).result).toBe(
+      true,
+    );
+    expect(evaluateRule(definition, { region: 'NA', name: 'Globex Consolidated' }).result).toBe(
+      false,
+    );
   });
 
   it('produces one trace entry per condition, explaining pass/fail', () => {

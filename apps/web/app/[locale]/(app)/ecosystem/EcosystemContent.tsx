@@ -217,7 +217,7 @@ export function EcosystemContent({
         title: t('seedSuccessTitle'),
         description: t('seedSuccessDescription', {
           accounts: result.accounts,
-          edges: result.edges,
+          connections: result.edges,
         }),
       });
       refresh();
@@ -240,7 +240,7 @@ export function EcosystemContent({
         title: t('refreshSuccessTitle'),
         description: t('refreshSuccessDescription', {
           accounts: result.accounts,
-          edges: result.edges,
+          connections: result.edges,
         }),
       });
       refresh();
