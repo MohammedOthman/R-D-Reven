@@ -2,6 +2,7 @@ import { Catch, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ReasonParams } from '../reason';
+import { TooManyAttemptsException } from '../too-many-attempts';
 import { CORRELATION_ID_HEADER, readCorrelationId } from '../correlation-id';
 
 interface FieldError {
@@ -82,6 +83,9 @@ export class HttpExceptionFilter implements ExceptionFilter {
       );
     }
 
+    if (exception instanceof TooManyAttemptsException) {
+      response.header('Retry-After', exception.retryAfterSeconds);
+    }
     response.status(status).send(body);
   }
 }

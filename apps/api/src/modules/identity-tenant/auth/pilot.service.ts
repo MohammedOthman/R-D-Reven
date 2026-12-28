@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import { prisma, type User } from '@revn/db';
 import { generateOpaqueToken } from '../../../common/opaque-token';
+import { withReason } from '../../../common/reason';
 import { recordAuditEvent } from '../../audit-operations/audit.service';
 import { AuthService, type IssuedTokens } from './auth.service';
 
@@ -13,6 +14,11 @@ export const PILOT_PERSONAS = {
   REVIEWER: { email: 'reviewer@reven.pilot', name: 'Pilot Reviewer' },
 } as const;
 export type PilotRole = keyof typeof PILOT_PERSONAS;
+
+const personaUnavailable = () =>
+  new UnauthorizedException(
+    withReason('identity.pilotRoleUnavailable', 'This pilot persona is unavailable.'),
+  );
 
 /**
  * Pilot mode (PILOT_AUTO_LOGIN=true, set only on the pilot app): every
@@ -76,12 +82,12 @@ export class PilotService {
           membership.status !== 'ACTIVE' ||
           membership.role !== role
         ) {
-          throw new UnauthorizedException('This pilot persona is unavailable.');
+          throw personaUnavailable();
         }
         selectedUser = user;
       }
     }
-    if (!selectedUser) throw new UnauthorizedException('This pilot persona is unavailable.');
+    if (!selectedUser) throw personaUnavailable();
     const tokens = await this.authService.startSession(selectedUser);
     return { user: selectedUser, tokens };
   }

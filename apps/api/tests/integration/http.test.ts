@@ -1,69 +1,13 @@
-import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { Test } from '@nestjs/testing';
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
+import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createWorkspace, hasTestDatabase, outcomes, prisma } from './helpers';
-
-const WEB_ORIGIN = 'https://app.reven.test';
-process.env.JWT_ACCESS_SECRET ??= 'integration-test-secret-integration-test-secret';
-process.env.WEB_ORIGIN = WEB_ORIGIN;
-
-const links: { email: string; token: string }[] = [];
-const capture = (email: string, url: string) =>
-  links.push({ email, token: new URL(url).searchParams.get('token')! });
-
-async function boot(pilot: boolean): Promise<NestFastifyApplication> {
-  process.env.PILOT_AUTO_LOGIN = String(pilot);
-  // Loaded after the environment above is in place: ConfigModule validates it on import.
-  vi.resetModules();
-  const { AppModule } = await import('../../src/app.module');
-  const { configureApp } = await import('../../src/configure-app');
-  const { MailerService } = await import('../../src/modules/identity-tenant/mail/mailer.service');
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-    .overrideProvider(MailerService)
-    .useValue({ sendPasswordResetEmail: capture, sendInvitationEmail: capture })
-    .compile();
-  const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), {
-    logger: false,
-  });
-  await configureApp(app);
-  await app.init();
-  await app.getHttpAdapter().getInstance().ready();
-  return app;
-}
-
-class Browser {
-  cookies: Record<string, string> = {};
-  constructor(private readonly app: NestFastifyApplication) {}
-
-  async send(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
-    url: string,
-    payload?: object | string,
-    headers: Record<string, string> = {},
-  ) {
-    const response = await this.app.inject({
-      method,
-      url,
-      payload,
-      headers,
-      cookies: { ...this.cookies },
-    });
-    for (const { name, value } of response.cookies) {
-      if (value) this.cookies[name] = value;
-      else delete this.cookies[name];
-    }
-    return response;
-  }
-}
-
-const password = 'Correct-horse-9-battery';
+import { boot, Browser, links, password, WEB_ORIGIN } from './http-app';
 
 describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
   let app: NestFastifyApplication;
   beforeAll(async () => {
-    app = await boot(false);
+    app = await boot();
   });
   afterAll(() => app?.close());
 
@@ -392,7 +336,7 @@ describe.skipIf(!hasTestDatabase)('HTTP API against Postgres', () => {
 describe.skipIf(!hasTestDatabase)('Pilot mode over HTTP', () => {
   let app: NestFastifyApplication;
   beforeAll(async () => {
-    app = await boot(true);
+    app = await boot({ pilot: true });
   });
   afterAll(() => app?.close());
 

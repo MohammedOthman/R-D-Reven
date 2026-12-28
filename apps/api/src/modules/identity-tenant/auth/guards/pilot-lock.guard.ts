@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, type CanActivate } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { withReason } from '../../../../common/reason';
 import type { Env } from '../../../../common/config/env.validation';
 
 /**
@@ -14,7 +15,9 @@ export class PilotLockGuard implements CanActivate {
 
   canActivate(): boolean {
     if (this.configService.get('PILOT_AUTO_LOGIN', { infer: true })) {
-      throw new ForbiddenException('Account administration is turned off in the pilot.');
+      throw new ForbiddenException(
+        withReason('identity.pilotLocked', 'Account administration is turned off in the pilot.'),
+      );
     }
     return true;
   }

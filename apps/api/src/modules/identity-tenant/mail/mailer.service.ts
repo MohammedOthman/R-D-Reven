@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../../common/config/env.validation';
 
@@ -24,13 +24,39 @@ const SEND_TIMEOUT_MS = 10_000;
  * address has an account. Failures are logged without the link, which
  * carries a live single-use token.
  *
- * With nothing configured (local dev), the link is logged instead.
+ * With nothing configured, development logs the link instead. Production says
+ * once at startup that no email will be sent, and never logs a link: whoever
+ * reads the logs could use it.
  */
 @Injectable()
-export class MailerService {
+export class MailerService implements OnApplicationBootstrap {
   private readonly logger = new Logger(MailerService.name);
 
   constructor(private readonly config: ConfigService<Env, true>) {}
+
+  onApplicationBootstrap(): void {
+    if (this.isProduction && !this.isConfigured) {
+      this.logger.error(
+        'No email provider is configured, so password-reset and invitation emails are NOT sent. ' +
+          'Set MAIL_API_URL, MAIL_API_KEY and MAIL_FROM.',
+      );
+    }
+  }
+
+  get isConfigured(): boolean {
+    return this.settings() !== null;
+  }
+
+  private get isProduction(): boolean {
+    return this.config.get('NODE_ENV', { infer: true }) === 'production';
+  }
+
+  private settings(): { url: string; key: string; from: string } | null {
+    const url = this.config.get('MAIL_API_URL', { infer: true });
+    const key = this.config.get('MAIL_API_KEY', { infer: true });
+    const from = this.config.get('MAIL_FROM', { infer: true });
+    return url && key && from ? { url, key, from } : null;
+  }
 
   sendPasswordResetEmail(to: string, resetUrl: string): void {
     this.dispatch(
@@ -67,22 +93,23 @@ export class MailerService {
             button(acceptUrl, 'Accept invitation'),
         ),
       },
-      `Invitation sent to ${to}`,
+      `Invitation for ${to}`,
       acceptUrl,
     );
   }
 
   private dispatch(email: OutgoingEmail, description: string, link: string): void {
-    const url = this.config.get('MAIL_API_URL', { infer: true });
-    const key = this.config.get('MAIL_API_KEY', { infer: true });
-    const from = this.config.get('MAIL_FROM', { infer: true });
-
-    if (!url || !key || !from) {
-      this.logger.warn(`${description}. No email provider configured; link (dev only): ${link}`);
+    const settings = this.settings();
+    if (!settings) {
+      this.logger.warn(
+        this.isProduction
+          ? `${description}: email NOT sent, because no email provider is configured`
+          : `${description}. No email provider configured; link (dev only): ${link}`,
+      );
       return;
     }
 
-    void this.post(url, key, { from, ...email }).then(
+    void this.post(settings.url, settings.key, { from: settings.from, ...email }).then(
       () => this.logger.log(`${description}: email accepted by provider`),
       (error: unknown) =>
         this.logger.error(

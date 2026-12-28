@@ -9,6 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { FastifyRequest } from 'fastify';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { ACCESS_TOKEN_COOKIE } from '../auth.constants';
+import { withReason } from '../../../../common/reason';
 import type { JwtPayload } from '../jwt-payload.type';
 
 /**
@@ -36,14 +37,16 @@ export class JwtAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<FastifyRequest & { user?: JwtPayload }>();
     const token = request.cookies[ACCESS_TOKEN_COOKIE];
     if (!token) {
-      throw new UnauthorizedException('Not signed in.');
+      throw new UnauthorizedException(withReason('identity.notSignedIn', 'Not signed in.'));
     }
 
     try {
       request.user = await this.jwtService.verifyAsync<JwtPayload>(token);
       return true;
     } catch {
-      throw new UnauthorizedException('Session expired or invalid.');
+      throw new UnauthorizedException(
+        withReason('identity.sessionEnded', 'Session expired or invalid.'),
+      );
     }
   }
 }

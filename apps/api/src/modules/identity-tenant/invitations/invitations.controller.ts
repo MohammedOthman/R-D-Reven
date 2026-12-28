@@ -48,20 +48,24 @@ export class InvitationsController {
   @Post()
   @UseGuards(PilotLockGuard)
   @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Invite a new teammate by email — owner/admin only.' })
+  @ApiOperation({
+    summary:
+      'Invite a teammate by email — owner/admin only. Returns the link when no email can be sent, and brings a removed member back at once.',
+  })
   async create(
     @Param('tenantId') tenantId: string,
     @Body() dto: CreateInvitationDto,
     @CurrentUser() claims: JwtPayload,
   ) {
     const webOrigin = this.configService.get('WEB_ORIGIN', { infer: true });
-    await this.invitationsService.create(
+    const result = await this.invitationsService.create(
       tenantId,
       dto.email,
       dto.role,
       claims.sub,
       `${webOrigin}/accept-invite`,
     );
+    return { invited: true, ...result };
   }
 
   @Delete(':invitationId')

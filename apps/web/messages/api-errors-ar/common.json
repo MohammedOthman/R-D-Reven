@@ -1,4 +1,9 @@
 {
   "common.inactiveMember": "يجب أن يكون كل من تُسند إليه المهمة عضوًا نشطًا في هذه المؤسسة.",
-  "common.fileTooLarge": "هذا الملف أكبر من الحد المسموح."
+  "common.fileTooLarge": "هذا الملف أكبر من الحد المسموح.",
+  "common.noPermission": "ليست لديك صلاحية تنفيذ هذا الإجراء.",
+  "common.anotherSite": "وصل هذا الطلب من موقع آخر، لذلك لم يُنفَّذ.",
+  "common.unreadableText": "يحتوي النص على رمز لا يمكن حفظه. احذفه ثم حاول مجددًا.",
+  "common.repeatedParameter": "تكرر عامل التصفية نفسه أكثر من مرة.",
+  "common.malformedBody": "تعذّرت قراءة هذا الطلب."
 }

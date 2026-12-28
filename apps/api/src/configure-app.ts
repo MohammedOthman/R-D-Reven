@@ -5,6 +5,7 @@ import fastifyCookie from '@fastify/cookie';
 import fastifyMultipart from '@fastify/multipart';
 import { randomUUID } from 'node:crypto';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { assertReadableRequest } from './common/readable-request';
 import { isTrustedOrigin } from './common/trusted-origin';
 import { CORRELATION_ID_HEADER, readCorrelationId } from './common/correlation-id';
 import { validationExceptionFactory } from './common/validation-exception-factory';
@@ -21,25 +22,37 @@ export async function configureApp(app: NestFastifyApplication): Promise<void> {
     limits: { fileSize: MAX_IMPORT_FILE_SIZE_BYTES, files: 1 },
   });
 
-  app
-    .getHttpAdapter()
-    .getInstance()
-    .addHook('onRequest', (request, reply, done) => {
-      const correlationId =
-        readCorrelationId(request.headers[CORRELATION_ID_HEADER]) ?? randomUUID();
-      request.headers[CORRELATION_ID_HEADER] = correlationId;
-      reply.header(CORRELATION_ID_HEADER, correlationId);
-      if (!isTrustedOrigin(request.method, request.headers, webOrigin)) {
-        void reply.status(403).send({
-          code: 'FORBIDDEN',
-          message: 'This request came from another site.',
-          correlation_id: correlationId,
-          retryable: false,
-        });
-        return;
-      }
-      done();
-    });
+  const production = config.get('NODE_ENV', { infer: true }) === 'production';
+  const server = app.getHttpAdapter().getInstance();
+  server.addHook('onRequest', (request, reply, done) => {
+    const correlationId = readCorrelationId(request.headers[CORRELATION_ID_HEADER]) ?? randomUUID();
+    request.headers[CORRELATION_ID_HEADER] = correlationId;
+    reply.header(CORRELATION_ID_HEADER, correlationId);
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('X-Frame-Options', 'DENY');
+    // Nothing the API returns is a page, except the Swagger reference.
+    reply.header(
+      'Content-Security-Policy',
+      `${request.url.startsWith('/docs') ? '' : "default-src 'none'; "}frame-ancestors 'none'`,
+    );
+    if (production) reply.header('Strict-Transport-Security', 'max-age=31536000');
+    if (!isTrustedOrigin(request.method, request.headers, webOrigin)) {
+      void reply.status(403).send({
+        code: 'FORBIDDEN',
+        message: 'This request came from another site.',
+        reason: 'common.anotherSite',
+        correlation_id: correlationId,
+        retryable: false,
+      });
+      return;
+    }
+    done();
+  });
+  server.addHook('preValidation', (request, _reply, done) => {
+    assertReadableRequest(request);
+    done();
+  });
 
   app.enableCors({
     origin: webOrigin,
