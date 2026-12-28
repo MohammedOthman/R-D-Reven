@@ -1,6 +1,6 @@
 import 'server-only';
 import { forwardedGet } from '@/src/lib/api/server-fetch';
-import type { EcosystemAccountDetail, EcosystemGraph } from './types';
+import type { ArchivedAccount, EcosystemAccountDetail, EcosystemGraph } from './types';
 
 export async function getEcosystemGraph(
   tenantId: string,
@@ -20,4 +20,11 @@ export function getEcosystemAccount(
   return forwardedGet<EcosystemAccountDetail>(
     `/tenants/${tenantId}/ecosystem/accounts/${accountId}`,
   );
+}
+
+export async function getArchivedAccounts(tenantId: string): Promise<ArchivedAccount[]> {
+  const result = await forwardedGet<{ accounts: ArchivedAccount[] }>(
+    `/tenants/${tenantId}/ecosystem/archived-accounts`,
+  );
+  return result?.accounts ?? [];
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { apiFetch } from '../api/client';
+import type { EcosystemAccountDetail } from './types';
 
 export function seedEcosystemExample(tenantId: string) {
   return apiFetch<{ result: { accounts: number; edges: number } }>(
@@ -27,6 +28,26 @@ export function createAccount(tenantId: string, input: CreateAccountInput) {
     method: 'POST',
     body: input,
   });
+}
+
+/** A field left out stays as it is. Null clears it. */
+export type UpdateAccountInput = {
+  version: number;
+  name?: string;
+  status?: 'ACTIVE' | 'ARCHIVED';
+} & {
+  [Field in Exclude<keyof CreateAccountInput, 'name'>]?: CreateAccountInput[Field] | null;
+};
+
+export function updateAccount(tenantId: string, accountId: string, input: UpdateAccountInput) {
+  return apiFetch<{ account: { id: string; name: string; version: number } }>(
+    `/tenants/${tenantId}/ecosystem/accounts/${accountId}`,
+    { method: 'PATCH', body: input },
+  );
+}
+
+export function getAccount(tenantId: string, accountId: string) {
+  return apiFetch<EcosystemAccountDetail>(`/tenants/${tenantId}/ecosystem/accounts/${accountId}`);
 }
 
 export function rebuildEcosystemGraph(tenantId: string) {
