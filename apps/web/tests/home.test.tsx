@@ -111,6 +111,27 @@ describe('public home handoffs and controls', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveFocus();
   });
+  it('closes mobile navigation on Escape while focus is still on its button', () => {
+    mount();
+    const trigger = screen.getByRole('button', { name: 'Open navigation' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+  });
+  it('marks every directional arrow so Arabic can mirror it', () => {
+    const { container } = mount({ locale: 'ar' });
+    fireEvent.click(container.querySelector('.hm-menu-button')!);
+    for (const area of ['.hm-mobile-nav', '.hm-tabs', '.hm-footer', '.hm-film-journey']) {
+      const arrows = [...container.querySelectorAll(`${area} svg`)];
+      expect(arrows.length, area).toBeGreaterThan(0);
+      expect(
+        arrows.every((arrow) => arrow.classList.contains('hm-arrow')),
+        area,
+      ).toBe(true);
+    }
+  });
   it('renders Arabic content and switches back to the English homepage', () => {
     mount({ locale: 'ar' });
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('شراكاتك.');

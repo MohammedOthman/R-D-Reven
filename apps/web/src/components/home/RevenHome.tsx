@@ -25,11 +25,9 @@ const journey = ['agreement', 'work', 'result'] as const;
 const teams = ['alliances', 'leadership', 'reviewers'] as const;
 const teamIcons = [Flag, Layers3, FileCheck2];
 function Arrow({ diagonal = false }: { diagonal?: boolean }) {
-  return diagonal ? (
-    <ArrowUpRight size={17} aria-hidden="true" />
-  ) : (
-    <ArrowRight size={17} aria-hidden="true" />
-  );
+  const Icon = diagonal ? ArrowUpRight : ArrowRight;
+  // `hm-arrow` is what home.css mirrors in Arabic.
+  return <Icon size={17} className="hm-arrow" aria-hidden="true" />;
 }
 function Words({ text }: { text: string }) {
   return (
@@ -67,6 +65,7 @@ export function RevenHome({ pilotMode }: { pilotMode: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [area, setArea] = useState<(typeof areas)[number]>('portfolio');
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   useHomeChoreography(rootRef);
   const entry = pilotMode ? '/workspace' : '/sign-up';
   const closeMenu = () => setMenuOpen(false);
@@ -75,7 +74,14 @@ export function RevenHome({ pilotMode }: { pilotMode: boolean }) {
       <a href="#home-main" className="skip-link">
         {t('skip')}
       </a>
-      <header className="hm-header">
+      <header
+        className="hm-header"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !menuOpen) return;
+          setMenuOpen(false);
+          menuButtonRef.current?.focus();
+        }}
+      >
         <div className="hm-container hm-nav-row">
           <Link href="/" className="hm-logo" aria-label={t('homeLabel')}>
             <Image src="/brand/reven-mark.svg" width={132} height={38} alt="Reven" priority />
@@ -99,6 +105,8 @@ export function RevenHome({ pilotMode }: { pilotMode: boolean }) {
             </Link>
           </div>
           <button
+            ref={menuButtonRef}
+            type="button"
             className="hm-menu-button"
             aria-label={t(menuOpen ? 'closeMenu' : 'openMenu')}
             aria-expanded={menuOpen}
@@ -109,17 +117,7 @@ export function RevenHome({ pilotMode }: { pilotMode: boolean }) {
           </button>
         </div>
         {menuOpen && (
-          <nav
-            id="home-mobile-nav"
-            className="hm-mobile-nav"
-            aria-label={t('navigation')}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                setMenuOpen(false);
-                document.querySelector<HTMLButtonElement>('.hm-menu-button')?.focus();
-              }
-            }}
-          >
+          <nav id="home-mobile-nav" className="hm-mobile-nav" aria-label={t('navigation')}>
             <a href="#platform" onClick={closeMenu}>
               {t('nav.platform')} <Arrow />
             </a>
