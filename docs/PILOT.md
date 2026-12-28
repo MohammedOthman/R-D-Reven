@@ -31,7 +31,7 @@ organization settings there. Returning to an account-management URL opens the pi
 instead. A lost or expired session reopens the last selected persona; an API
 outage offers a retry page instead of asking for a password.
 
-An outcome's verifier must be another active Owner, Admin, or Reviewer.
+An outcome's verifier must be an active Owner, Admin, or Reviewer who did not work on the outcome, its evidence or its contributions, and did not submit it.
 The picker shows eligible people and their roles. An Owner, Admin, or
 Manager can use **Change verifier** on a submitted outcome to correct the
 assignment. This preserves the submitted result and evidence and records
@@ -46,7 +46,7 @@ It has a separate PostgreSQL database. Set `PILOT_AUTO_LOGIN=true` in that
 app's environment, for both Next.js and the API. No new migration or secret
 is needed for the pilot experience.
 
-Set `WEB_ORIGIN` to the app's public URL on every deployment. The API refuses
+Set `WEB_ORIGIN` to the app's public URL on every deployment; the API does not start in production without it. The API refuses
 state-changing requests from other sites, and password-reset and invitation
 links are built from it.
 

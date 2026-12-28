@@ -85,8 +85,7 @@ data-science terms — they should not appear in the UI at all. Examples:
 
 ## How this stays true
 
-- `apps/web/tests/messages.test.ts` checks English/Arabic key parity, empty
-  values, and the banned-word list.
+- `apps/web/tests/messages.test.ts` checks English/Arabic key parity, empty values, the banned words, the internal terms in the table above, `(s)`, and that every Arabic plural has all the forms it needs.
 - Every feature review checks the seven states: loading, empty, error,
   forbidden, conflict, success, destructive confirmation.
 - Copy is reviewed with the design, before build. Strings are design, not

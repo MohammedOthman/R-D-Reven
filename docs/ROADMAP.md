@@ -16,10 +16,7 @@ with zero product tables, docs. No features. Complete.
    in httpOnly cookies), not a third-party provider or Auth.js — see
    `docs/DECISIONS.md`. Enterprise SSO (OIDC/SAML) is deliberately deferred,
    not designed against here — add it as its own feature when a customer
-   contract requires it. Password reset emails are logged, not sent — no
-   transactional email provider has been chosen yet (also in
-   `docs/DECISIONS.md`); that decision blocks real password-reset delivery
-   but nothing else in this phase.
+   contract requires it. Password reset and invitation emails are sent once `MAIL_*` is set (see `docs/ARCHITECTURE.md`).
 2. **Tenant / Organization** — tenant creation, settings, timezone/language,
    per PRD S02 (Tenant setup) and ADM-01–04. **Complete.** `Tenant` and
    `Membership` linking `User` to a tenant with a role. A user with no

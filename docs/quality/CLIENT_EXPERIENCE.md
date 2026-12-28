@@ -54,7 +54,7 @@ The skill's marketing-site checks were run without changing its scripts. Its thr
 10. `text-only`: a phone sign-in form is not accompanied by a promotional visual.
 11. `container`: the existing component system supplies the container rather than `.wrap`.
 
-Two static `focus-ring` findings were waived individually. Tailwind's outline-removal utilities are composed with visible ring utilities on the actual controls; the static scanner evaluates utility rules separately. On the account page, the browser's live `focus-visible`, `focus-hidden`, focus naming, labels, heading order, contrast, collision, overflow, and 320px checks pass. The first waiver also covers the noninteractive main skip target. The remaining `share-meta` warning is retained: this private app is marked noindex and is not a public social-sharing page.
+Two static `focus-ring` findings were waived individually. Tailwind's outline-removal utilities are composed with visible ring utilities on the actual controls; the static scanner evaluates utility rules separately. On the account page, the browser's live `focus-visible`, `focus-hidden`, focus naming, labels, heading order, contrast, collision, overflow, and 320px checks pass. The first waiver also covers the noninteractive main skip target. The `share-meta` warning on account pages is retained: they are noindex. The public homepage is indexed in both languages and has canonical, hreflang and social tags.
 
 No photographs, third-party logo stand-ins, invented customer claims, assumed prices, contact placeholders, or coined product name were introduced. The original Reven logo and brand remain in use. The visual check uses locally created records solely as test fixtures.
 
